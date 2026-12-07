@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--
+  Histamin-Check, lokale Lebensmittel-Nachschlage-App (PWA)
+  Autor: KaiX (Privacy-First-PWA-Entwickler/in im AIT von Chris)
+
+  Schema-Hoheit: NoraX. Die Lebensmittelliste wird beim Build 1:1 aus
+  data/lebensmittel.json eingebettet. Diese App trifft KEINE eigenen
+  ernährungsfachlichen oder medizinischen Aussagen, sie zeigt nur an,
+  was in der Liste steht.
+
+  Datenschutz: alles bleibt lokal im Browser (IndexedDB). Kein Server,
+  kein Tracking, keine externen Aufrufe, keine Drittanbieter-Ressourcen.
+  Diese Datei ist die Quelle (src/). Ausgeliefert wird dist/index.html,
+  erzeugt mit «python3 build.py».
+-->
+<title>Histamin-Check</title>
+
+<!--
+  Content-Security-Policy als belegbarer Lokal-only-Nachweis:
+  - default-src 'self': nur eigene Herkunft
+  - connect-src 'none': die Seite darf überhaupt keine Netzwerkanfragen
+    per fetch/XHR/WebSocket stellen
+  - img-src nur eigene Herkunft, data: (gespeicherte Fotos) und blob:
+    (frisch aufgenommenes Foto vor dem Verkleinern)
+  - 'unsafe-inline' nur für das eingebettete CSS/JS dieser Single-File-App
+-->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Histamin-Check">
+<meta name="theme-color" content="#1f5f52" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1413" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+
+<style>
+  :root{
+    --bg:#f3f5f4; --card:#ffffff; --ink:#16211e; --muted:#56645f; --line:#d6dedb;
+    --accent:#1f5f52; --accent-ink:#ffffff; --chip:#e6ecea; --chip-ink:#16211e;
+    --warn-bg:#fff4dc; --warn-ink:#6b4500; --warn-line:#e7c27a;
+    --danger:#b3261e;
+    --s0:#2e7d32; --s0-ink:#ffffff;
+    --s1:#f4c400; --s1-ink:#1b1b1b;
+    --s2:#ef7a00; --s2-ink:#1b1b1b;
+    --s3:#c62828; --s3-ink:#ffffff;
+    --sx:#5f6670; --sx-ink:#ffffff;
+    --radius:16px;
+    --tabbar-h:64px;
+    --sat:env(safe-area-inset-top); --sab:env(safe-area-inset-bottom);
+    --sal:env(safe-area-inset-left); --sar:env(safe-area-inset-right);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0f1413; --card:#1a2220; --ink:#e8eeec; --muted:#a3b3ad; --line:#2d3936;
+      --accent:#62b9a5; --accent-ink:#04201a; --chip:#24302d; --chip-ink:#e8eeec;
+      --warn-bg:#3a2c0c; --warn-ink:#f6d58f; --warn-line:#6b5420;
+      --danger:#ff8a80;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink)}
+  body{
+    font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-text-size-adjust:100%; text-size-adjust:100%;
+    padding-left:var(--sal); padding-right:var(--sar);
+    padding-bottom:calc(var(--tabbar-h) + var(--sab) + 16px);
+    min-height:100vh;
+  }
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  .sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0;margin:-1px}
+  [hidden]{display:none!important}
+
+  /* Kopf */
+  .kopf{
+    position:sticky;top:0;z-index:5;background:var(--bg);
+    padding:calc(var(--sat) + 10px) 16px 10px;
+  }
+  .kopf h1{font-size:28px;line-height:1.15;margin:0 0 10px;font-weight:750;letter-spacing:-.01em}
+  .testbanner{background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn-line);
+    border-radius:12px;padding:10px 12px;margin:0 16px 8px;font-size:15px}
+  .hauptbereich{padding:0 16px}
+
+  /* Suchfeld */
+  .suchfeld{position:relative}
+  .suchfeld input{
+    width:100%;font-size:20px;padding:14px 48px 14px 46px;border-radius:14px;
+    border:1.5px solid var(--line);background:var(--card);color:var(--ink);
+    -webkit-appearance:none;appearance:none;outline:none;min-height:54px;
+  }
+  .suchfeld input:focus{border-color:var(--accent)}
+  .suchfeld input::-webkit-search-cancel-button{display:none}
+  .suchfeld .lupe{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:22px;height:22px;color:var(--muted);pointer-events:none}
+  .suchfeld .leeren{position:absolute;right:4px;top:50%;transform:translateY(-50%);
+    width:46px;height:46px;border:0;background:transparent;color:var(--muted);border-radius:12px}
+  .hinweistext{color:var(--muted);font-size:15px;margin:14px 2px}
+
+  /* Karten */
+  .karte{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 14px 12px;margin:12px 0}
+  .karte h3{font-size:21px;line-height:1.25;margin:0;font-weight:700;word-break:break-word}
+  .meta{color:var(--muted);font-size:14px;margin-top:2px}
+  .via{color:var(--muted);font-size:14px;margin-top:2px;font-style:italic}
+  .hinweis{margin:10px 0 0;white-space:pre-wrap;word-break:break-word}
+  .zusatz{color:var(--muted);font-size:14px;margin-top:8px}
+  .quelle{font-size:14px;margin-top:8px;color:var(--muted)}
+  .aktionen{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+
+  /* Ampel */
+  .ampel{display:inline-flex;align-items:center;gap:10px;border-radius:12px;font-weight:700;
+    padding:8px 14px 8px 8px;margin-top:10px;min-height:48px}
+  .ampel .sym{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;
+    background:rgba(255,255,255,.22);flex:none}
+  .ampel .sym svg{width:22px;height:22px}
+  .ampel.gross{font-size:20px;width:100%;padding:10px 16px 10px 10px;min-height:56px}
+  .ampel.gross .sym{width:38px;height:38px}
+  .ampel.gross .sym svg{width:26px;height:26px}
+  .ampel.klein{font-size:13px;margin:0;padding:3px 9px 3px 3px;min-height:30px;gap:6px;border-radius:10px;flex:none}
+  .ampel.klein .sym{width:24px;height:24px}
+  .ampel.klein .sym svg{width:16px;height:16px}
+  .ampel.s0{background:var(--s0);color:var(--s0-ink)}
+  .ampel.s1{background:var(--s1);color:var(--s1-ink)}
+  .ampel.s2{background:var(--s2);color:var(--s2-ink)}
+  .ampel.s3{background:var(--s3);color:var(--s3-ink)}
+  .ampel.sx{background:var(--sx);color:var(--sx-ink)}
+  .ampel.s1 .sym,.ampel.s2 .sym{background:rgba(0,0,0,.12)}
+
+  /* Badges */
+  .badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .badge{display:inline-block;font-size:14px;line-height:1.2;padding:6px 10px;border-radius:999px;
+    background:var(--chip);color:var(--chip-ink);border:1px solid var(--line)}
+  .badge.eigen{background:transparent;border:1.5px dashed var(--accent);color:var(--accent);font-weight:600}
+
+  /* Knöpfe */
+  .knopf{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:10px 16px;
+    border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;text-decoration:none}
+  .knopf.primaer{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .knopf.gefahr{color:var(--danger);border-color:var(--danger);background:transparent}
+  .knopf.breit{width:100%}
+  .knopf:disabled{opacity:.45}
+  .knopf svg{width:22px;height:22px}
+  .knopfreihe{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+
+  /* Verzeichnis */
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;min-height:44px;padding:8px 14px;border-radius:999px;border:1.5px solid var(--line);
+    background:var(--card);color:var(--ink);font-size:15px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+  .chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .chip .punkt{width:12px;height:12px;border-radius:50%;display:inline-block}
+  .gruppe h2{position:sticky;top:var(--kopf-h,120px);z-index:2;background:var(--bg);font-size:15px;text-transform:uppercase;
+    letter-spacing:.04em;color:var(--muted);margin:16px 0 6px;padding:6px 2px}
+  .zeile{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:6px 0}
+  .zeile summary{list-style:none;display:flex;align-items:center;gap:12px;min-height:54px;padding:8px 12px;cursor:pointer}
+  .zeile summary::-webkit-details-marker{display:none}
+  .zeile summary .ampel.klein{min-width:124px}
+  .zeile summary .name{flex:1;font-weight:600;word-break:break-word}
+  .zeile .innen{padding:0 12px 12px}
+  .zeile .innen .ampel{margin-top:4px}
+  .zaehler{color:var(--muted);font-size:14px;margin:4px 2px 0}
+
+  /* Fotos */
+  .raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+  .fotokachel{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;padding:0;text-align:left;
+    display:flex;flex-direction:column}
+  .fotokachel img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:var(--chip)}
+  .fotokachel .unter{padding:8px 10px 10px}
+  .fotokachel .unter .n{font-weight:650;font-size:15px;line-height:1.25;word-break:break-word}
+  .fotokachel .unter .d{color:var(--muted);font-size:13px;margin-top:2px}
+  .fotokachel .ampel{margin-top:6px}
+  .erinnerung{background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn-line);border-radius:12px;padding:10px 12px;margin:12px 0;font-size:15px}
+  .erinnerung button{margin-top:8px}
+
+  /* Info */
+  .info h2{font-size:19px;margin:22px 0 6px}
+  .info p,.info li{color:var(--ink)}
+  .info p.klein{font-size:14px;color:var(--muted)}
+  .info .notfall{border-left:4px solid var(--s3);padding:6px 0 6px 12px;font-weight:600}
+  .legende{list-style:none;padding:0;margin:8px 0}
+  .legende li{margin:6px 0}
+  dl.werte{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:15px;margin:8px 0}
+  dl.werte dt{color:var(--muted)} dl.werte dd{margin:0;word-break:break-word}
+
+  /* Tableiste */
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:grid;grid-template-columns:repeat(4,1fr);
+    background:var(--card);border-top:1px solid var(--line);
+    padding:0 var(--sar) var(--sab) var(--sal);height:calc(var(--tabbar-h) + var(--sab))}
+  .tabs button{border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;font-size:12px;font-weight:600;min-height:var(--tabbar-h)}
+  .tabs button svg{width:26px;height:26px}
+  .tabs button[aria-current="page"]{color:var(--accent)}
+
+  /* Sheet */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+  .sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    border-radius:20px 20px 0 0;padding:8px 16px calc(var(--sab) + 18px)}
+  .sheet .griff{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
+  .sheet .sheetkopf{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .sheet .sheetkopf h2{flex:1;font-size:21px;margin:0}
+  .sheet label.feld{display:block;font-weight:600;margin:14px 0 6px}
+  .sheet input[type=text],.sheet input[type=search],.sheet textarea{
+    width:100%;font-size:17px;padding:12px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);
+    -webkit-appearance:none;appearance:none}
+  .sheet textarea{min-height:84px;resize:vertical}
+  .stufenwahl{display:grid;gap:8px}
+  .stufenwahl button{border:2px solid transparent;text-align:left;margin:0}
+  .stufenwahl button[aria-checked="true"]{outline:3px solid var(--ink);outline-offset:2px}
+  .vorschau{width:100%;max-height:42vh;object-fit:contain;border-radius:14px;background:var(--chip);display:block}
+  .auswahlliste{margin-top:8px}
+  .auswahlliste button{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;margin:6px 0;
+    border-radius:12px;border:1px solid var(--line);background:var(--card);text-align:left}
+  .auswahlliste button .n{flex:1;font-weight:600}
+  .ausgewaehlt{background:var(--card);border:2px solid var(--accent);border-radius:14px;padding:10px 12px;margin-top:10px}
+
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + var(--sab) + 14px);z-index:30;
+    background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;max-width:calc(100% - 32px);font-size:15px;
+    box-shadow:0 6px 20px rgba(0,0,0,.25)}
+  .toast button{margin-left:10px;background:transparent;border:1px solid currentColor;color:inherit;border-radius:8px;padding:4px 10px;min-height:36px}
+  .fehler{background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn-line);border-radius:12px;padding:14px;margin:16px}
+</style>
+</head>
+<body>
+
+<!-- Eingebettete Daten, beim Build aus data/lebensmittel.json bzw. dev/stub.json befüllt -->
+<script type="application/json" id="lm-daten">[{"id":"algen","name":"Algen","synonyme":["Nori","Norialge","Wakame","Seetang","Rotalge","Braunalgen"],"kategorie":"Gemüse","stufe":3,"merkmale":["liberator"],"hinweis":"Getrocknet, oft gewürzt, extrem jodhaltig.","quelle_kochenohne":"nicht geeignet"},{"id":"artischocke","name":"Artischocke","synonyme":["Artischocken"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"Frisch gut, eingelegt in Öl oder Essig schlechter.","quelle_kochenohne":"geeignet"},{"id":"aubergine","name":"Aubergine","synonyme":["Melanzani","Eierfrucht"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich"],"hinweis":"Enthält selbst Histamin, Menge entscheidet.","quelle_kochenohne":"nicht geeignet"},{"id":"austernpilze","name":"Austernpilze","synonyme":["Austernseitling","Kräuterseitling"],"kategorie":"Gemüse","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"SIGHI-Sammelposten Pilze.","quelle_kochenohne":null},{"id":"avocado","name":"Avocado","synonyme":["Avocados"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","liberator"],"hinweis":"Histaminreich, auch frisch.","quelle_kochenohne":"nicht geeignet"},{"id":"blumenkohl","name":"Blumenkohl","synonyme":["Karfiol"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"broccoli","name":"Broccoli","synonyme":["Brokkoli"],"kategorie":"Gemüse","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch zubereiten, aufgewärmte Reste schlechter.","quelle_kochenohne":"geeignet"},{"id":"baerlauch","name":"Bärlauch","synonyme":["Wilder Knoblauch"],"kategorie":"Gemüse","stufe":1,"merkmale":["liberator"],"hinweis":"Kleine Mengen gut verträglich.","quelle_kochenohne":"geeignet"},{"id":"champignons-frisch","name":"Champignons frisch","synonyme":["Champignon","Pilze","Egerlinge"],"kategorie":"Gemüse","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Nur ganz frisch, Konserve und Reste schlechter.","quelle_kochenohne":"geeignet"},{"id":"champignons-konserve","name":"Champignons Konserve","synonyme":["Pilze Dose"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Konserve, lang gelagert oder aufgewärmt schlecht.","quelle_kochenohne":"nicht geeignet"},{"id":"cherrytomate","name":"Cherrytomate","synonyme":["Cocktailtomate","Datteltomate"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","liberator"],"hinweis":"Wie Tomate.","quelle_kochenohne":"nicht geeignet"},{"id":"chicoree","name":"Chicorée","synonyme":["Endivie Brüsseler","Witloof"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"chili","name":"Chili","synonyme":["Chilischote","Peperoncini","Scharfe Peperoni","Peperoni scharf"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, reizende Schärfe, Gewöhnung evtl. möglich.","quelle_kochenohne":"nicht geeignet"},{"id":"chinakohl","name":"Chinakohl","synonyme":["Chinakabis"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"eierschwaemmli","name":"Eierschwämmli","synonyme":["Pfifferlinge","Eierschwammerl"],"kategorie":"Gemüse","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"kochenohne: geeignet; SIGHI: 2, SIGHI-Sammelposten Pilze, nur frisch.","quelle_kochenohne":"geeignet"},{"id":"endivie","name":"Endivie","synonyme":["Endiviensalat","Frisée"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"erbsen-gruen","name":"Erbsen grün","synonyme":["Erbsli","Grüne Erbsen","Gartenerbsen"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"essiggurken","name":"Essiggurken","synonyme":["Gewürzgurken","Cornichons","Saure Gurken"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Milchsauer vergorene Varianten schlechter als Essig-Varianten.","quelle_kochenohne":"nicht geeignet"},{"id":"federkohl","name":"Federkohl","synonyme":["Grünkohl","Kale"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"fenchel","name":"Fenchel","synonyme":["Knollenfenchel"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"fruehlingszwiebel","name":"Frühlingszwiebel","synonyme":["Lauchzwiebel"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"gemuesekonserven","name":"Gemüsekonserven","synonyme":["Gemüse aus der Dose","Dosengemüse"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich"],"hinweis":"Frisch oder tiefgekühlt besser.","quelle_kochenohne":"nicht geeignet"},{"id":"getrocknete-tomaten","name":"Getrocknete Tomaten","synonyme":["Sonnengetrocknete Tomaten"],"kategorie":"Gemüse","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"gruene-bohnen","name":"Grüne Bohnen","synonyme":["Bohnen grün","Buschbohnen","Prinzessbohnen","Fisolen"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, nur gekocht, kann gut verträglich sein.","quelle_kochenohne":"nicht geeignet"},{"id":"gurke","name":"Gurke","synonyme":["Salatgurke","Gurken"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kapern","name":"Kapern","synonyme":["Kapernäpfel"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Eingelegt, nur geringe Mengen.","quelle_kochenohne":null},{"id":"karotte","name":"Karotte","synonyme":["Rüebli","Möhre","Mohrrübe","Gelbe Rübe"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kartoffel","name":"Kartoffel","synonyme":["Erdäpfel","Herdöpfel","Kartoffeln"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kefen","name":"Kefen","synonyme":["Zuckerschoten","Zuckererbsen"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"Nur kleine Mengen.","quelle_kochenohne":"geeignet"},{"id":"kimchi","name":"Kimchi","synonyme":[],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Fermentiert, meist unverträglich.","quelle_kochenohne":null},{"id":"knoblauch","name":"Knoblauch","synonyme":["Knobli"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"Kleine Mengen gut, grosse Mengen schlechter.","quelle_kochenohne":"geeignet"},{"id":"knollensellerie","name":"Knollensellerie","synonyme":["Sellerie","Zeller"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"Häufiges Allergen, Allergie ist ärztlich abzugrenzen.","quelle_kochenohne":"geeignet"},{"id":"kohlrabi","name":"Kohlrabi","synonyme":["Chohlrabi"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kopfsalat","name":"Kopfsalat","synonyme":["Blattsalat","Lattich","Eisbergsalat","Römersalat","Grüner Salat","Salat"],"kategorie":"Gemüse","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gut, welker oder vorgeschnittener Beutelsalat schlechter.","quelle_kochenohne":"geeignet"},{"id":"kresse","name":"Kresse","synonyme":["Gartenkresse"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"kuerbis","name":"Kürbis","synonyme":["Butternut","Hokkaido","Muskatkürbis"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"lauch","name":"Lauch","synonyme":["Porree"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"In kleineren Mengen meist gut verträglich.","quelle_kochenohne":"geeignet"},{"id":"mais","name":"Mais","synonyme":["Zuckermais","Maiskolben"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"mais-konserve","name":"Mais Konserve","synonyme":["Maiskörner Dose"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0, evtl. schlechter bei langer Lagerung oder grossen Mengen.","quelle_kochenohne":"nicht geeignet"},{"id":"mangold","name":"Mangold","synonyme":["Krautstiel","Stielmangold","Krautstiele"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"Spinat-verwandt, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"morcheln","name":"Morcheln","synonyme":["Morchel"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"nuesslisalat","name":"Nüsslisalat","synonyme":["Feldsalat","Rapunzel","Ackersalat"],"kategorie":"Gemüse","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"okra","name":"Okra","synonyme":["Gumbo"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"oliven-frisch","name":"Oliven frisch","synonyme":["Oliven ungesalzen"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"Rohe Oliven sind kaum im Handel, übliche Handelsoliven gelten als eingelegt.","quelle_kochenohne":"geeignet"},{"id":"oliven-gruen","name":"Oliven grün","synonyme":["Oliven","Oliven eingelegt"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert und eingelegt, Menge entscheidet.","quelle_kochenohne":"nicht geeignet"},{"id":"oliven-schwarz","name":"Oliven schwarz","synonyme":["Kalamata"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Eingelegt, grün und schwarz gleich eingestuft.","quelle_kochenohne":"nicht geeignet"},{"id":"pak-choi","name":"Pak Choi","synonyme":["Bok Choy","Senfkohl"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pastinake","name":"Pastinake","synonyme":["Pastinaken"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pelati","name":"Pelati","synonyme":["Dosentomaten","Tomaten gehackt","Passata"],"kategorie":"Gemüse","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"Konserve und Konzentrat, schlecht verträglich.","quelle_kochenohne":"nicht geeignet"},{"id":"peperoni","name":"Peperoni","synonyme":["Paprika","Gemüsepaprika","Peperoni rot","Peperoni gelb","Peperoni mild"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"Milde Sorten, scharfe siehe Chili.","quelle_kochenohne":"geeignet"},{"id":"petersilienwurzel","name":"Petersilienwurzel","synonyme":[],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"radieschen","name":"Radieschen","synonyme":["Radiesli"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"randen","name":"Randen","synonyme":["Rote Bete","Rote Rübe","Randen gekocht"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"randen-eingelegt","name":"Randen eingelegt","synonyme":["Rote Bete eingelegt","Eingelegtes Gemüse","Essiggemüse","Mixed Pickles"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Essig und Lagerung, frisch gekochte Randen gut.","quelle_kochenohne":"nicht geeignet"},{"id":"ratatouille","name":"Ratatouille","synonyme":["Gemüseeintopf Tomate"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","liberator"],"hinweis":"Durch Tomate und Aubergine, Menge entscheidet.","quelle_kochenohne":null},{"id":"rettich","name":"Rettich","synonyme":["Bierrettich","Daikon"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rhabarber","name":"Rhabarber","synonyme":["Rhabarbern"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"Wenig Daten, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"rosenkohl","name":"Rosenkohl","synonyme":["Rosenchöhl","Kohlsprossen"],"kategorie":"Gemüse","stufe":1,"merkmale":["liberator"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"rotkohl","name":"Rotkohl","synonyme":["Rotkabis","Blaukraut","Rotkraut"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"Frisch gut, fertig eingelegt mit Wein oder Essig schlechter.","quelle_kochenohne":"geeignet"},{"id":"rucola","name":"Rucola","synonyme":["Rauke","Rucola-Salat"],"kategorie":"Gemüse","stufe":2,"merkmale":[],"hinweis":"Kleine Mengen individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"sauerkraut","name":"Sauerkraut","synonyme":["Sauerkabis"],"kategorie":"Gemüse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Milchsauer vergoren, histaminreich.","quelle_kochenohne":"nicht geeignet"},{"id":"schalotte","name":"Schalotte","synonyme":["Schalotten"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"schwarzwurzel","name":"Schwarzwurzel","synonyme":["Schwarzwurzeln"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"shiitake","name":"Shiitake","synonyme":["Shiitakepilz"],"kategorie":"Gemüse","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sojasprossen","name":"Sojasprossen","synonyme":["Mungobohnensprossen","Keimlinge"],"kategorie":"Gemüse","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Mungobohnensprossen, nur frisch.","quelle_kochenohne":"geeignet"},{"id":"spargel","name":"Spargel","synonyme":["Grünspargel","Weissspargel"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"spinat","name":"Spinat","synonyme":["Blattspinat","Babyspinat"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Gehalt steigt nach Ernte und beim Aufwärmen.","quelle_kochenohne":"nicht geeignet"},{"id":"spirulina","name":"Spirulina","synonyme":["Blaualge","Chlorella"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"Meist als Pulver oder Supplement.","quelle_kochenohne":"geeignet"},{"id":"stangensellerie","name":"Stangensellerie","synonyme":["Staudensellerie","Bleichsellerie"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"steinpilze","name":"Steinpilze","synonyme":["Steinpilz"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine","verderblich-frische-wichtig"],"hinweis":"Getrocknet schlechter als frisch.","quelle_kochenohne":"nicht geeignet"},{"id":"suesskartoffel","name":"Süsskartoffel","synonyme":["Batate"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"tomate","name":"Tomate","synonyme":["Tomaten","Paradeiser"],"kategorie":"Gemüse","stufe":2,"merkmale":["histaminreich","liberator"],"hinweis":"Kleine Mengen frisch individuell möglich, reif und verarbeitet schlechter.","quelle_kochenohne":"nicht geeignet"},{"id":"tomatenmark","name":"Tomatenmark","synonyme":["Tomatenpüree"],"kategorie":"Gemüse","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"Konzentriert, deutlich schlechter als frische Tomate.","quelle_kochenohne":"nicht geeignet"},{"id":"topinambur","name":"Topinambur","synonyme":["Erdbirne"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"trueffel","name":"Trüffel","synonyme":["Trüffelöl"],"kategorie":"Gemüse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Wenig Daten, Trüffelöle oft aromatisiert.","quelle_kochenohne":"nicht geeignet"},{"id":"weisskohl","name":"Weisskohl","synonyme":["Weisskabis","Kabis","Weisskraut"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"wirz","name":"Wirz","synonyme":["Wirsing","Wirsingkohl"],"kategorie":"Gemüse","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"zucchetti","name":"Zucchetti","synonyme":["Zucchini"],"kategorie":"Gemüse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"zwiebel","name":"Zwiebel","synonyme":["Zwiebeln","Bölle"],"kategorie":"Gemüse","stufe":1,"merkmale":["liberator"],"hinweis":"In grossen Mengen schlechter, Cevennen-, Tropea- und weisse Zwiebel gut verträglich.","quelle_kochenohne":"geeignet"},{"id":"acerolakirsche","name":"Acerolakirsche","synonyme":["Acerola"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Wenig Daten.","quelle_kochenohne":"geeignet"},{"id":"ananas","name":"Ananas","synonyme":["Ananasfrucht"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"apfel","name":"Apfel","synonyme":["Äpfel"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"apfelmus","name":"Apfelmus","synonyme":["Apfelkompott"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"aprikose","name":"Aprikose","synonyme":["Aprikosen","Marille"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"banane","name":"Banane","synonyme":["Bananen"],"kategorie":"Obst","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Reif deutlich schlechter als knapp reif.","quelle_kochenohne":"nicht geeignet"},{"id":"birne","name":"Birne","synonyme":["Birnen"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"brombeere","name":"Brombeere","synonyme":["Brombeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"cranberry","name":"Cranberry","synonyme":["Cranberries","Moosbeere"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Getrocknet oft gezuckert und geschwefelt.","quelle_kochenohne":"geeignet"},{"id":"dattel","name":"Dattel","synonyme":["Datteln"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Ungeschwefelt wählen.","quelle_kochenohne":"geeignet"},{"id":"drachenfrucht","name":"Drachenfrucht","synonyme":["Pitahaya"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Verträglichkeit aller Arten noch nicht gesichert.","quelle_kochenohne":null},{"id":"doerrapfel","name":"Dörrapfel","synonyme":["Apfelringe getrocknet","Apfelchips"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"Ungeschwefelt wählen.","quelle_kochenohne":"geeignet"},{"id":"doerrobst","name":"Dörrobst","synonyme":["Trockenfrüchte","Dörrfrüchte","Trockenobst","Trockenobst geschwefelt"],"kategorie":"Obst","stufe":2,"merkmale":["andere-amine"],"hinweis":"Geschwefeltes Dörrobst schlecht, ungeschwefeltes aus verträglichem Obst eher besser.","quelle_kochenohne":"nicht geeignet"},{"id":"erdbeere","name":"Erdbeere","synonyme":["Erdbeeren"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"Gilt als Liberator, Menge entscheidet.","quelle_kochenohne":"nicht geeignet"},{"id":"feige-frisch","name":"Feige frisch","synonyme":["Feigen"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"feige-getrocknet","name":"Feige getrocknet","synonyme":["Dörrfeige","Feigen getrocknet"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Nur ungeschwefelt.","quelle_kochenohne":null},{"id":"granatapfel","name":"Granatapfel","synonyme":["Granatäpfel"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"grapefruit","name":"Grapefruit","synonyme":["Pampelmuse"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"guave","name":"Guave","synonyme":["Guaven"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"hagebutte","name":"Hagebutte","synonyme":["Hagebutten","Hagebuttenmus"],"kategorie":"Obst","stufe":1,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"heidelbeere","name":"Heidelbeere","synonyme":["Heidelbeeren","Blaubeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"himbeere","name":"Himbeere","synonyme":["Himbeeren"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"holunderbeere","name":"Holunderbeere","synonyme":["Holunder"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Nur gekocht verzehren.","quelle_kochenohne":"geeignet"},{"id":"johannisbeere-rot","name":"Johannisbeere rot","synonyme":["Johannisbeeren","Meertrübeli","Ribisel"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"johannisbeere-schwarz","name":"Johannisbeere schwarz","synonyme":["Cassis","Schwarze Johannisbeere"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"jostabeere","name":"Jostabeere","synonyme":["Jostabeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kaki","name":"Kaki","synonyme":["Sharonfrucht","Persimone","Khaki"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kaktusfeige","name":"Kaktusfeige","synonyme":[],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kirsche","name":"Kirsche","synonyme":["Kirschen","Chriesi"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kiwi","name":"Kiwi","synonyme":["Kiwis"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kokosnuss","name":"Kokosnuss","synonyme":["Kokos","Kokosfleisch"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"limette","name":"Limette","synonyme":["Limetten"],"kategorie":"Obst","stufe":3,"merkmale":["andere-amine","liberator"],"hinweis":"Zitrusfrucht, Verjus als Alternative.","quelle_kochenohne":"nicht geeignet"},{"id":"litschi","name":"Litschi","synonyme":["Litchi","Lychee"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"mandarine","name":"Mandarine","synonyme":["Mandarinen","Clementine"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"mango","name":"Mango","synonyme":["Mangos"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"Umstritten, wird oft gut vertragen.","quelle_kochenohne":"geeignet"},{"id":"melone","name":"Melone","synonyme":["Honigmelone","Cantaloupe","Zuckermelone"],"kategorie":"Obst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Reif und angeschnitten nicht lange lagern.","quelle_kochenohne":"geeignet"},{"id":"mirabelle","name":"Mirabelle","synonyme":["Mirabellen"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"nektarine","name":"Nektarine","synonyme":["Nektarinen"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"obstkonserven","name":"Obstkonserven","synonyme":["Früchte aus der Dose","Kompott Dose","Dosenobst"],"kategorie":"Obst","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"obstsalat-gemischt","name":"Obstsalat (gemischt)","synonyme":["Fruchtsalat"],"kategorie":"Obst","stufe":2,"merkmale":["liberator","verderblich-frische-wichtig"],"hinweis":"Je nach Zusammensetzung, frisch zubereitet besser.","quelle_kochenohne":null},{"id":"orange","name":"Orange","synonyme":["Orangen","Apfelsine"],"kategorie":"Obst","stufe":3,"merkmale":["andere-amine","liberator"],"hinweis":"Zitrusfrüchte gelten als Liberatoren.","quelle_kochenohne":"nicht geeignet"},{"id":"papaya","name":"Papaya","synonyme":["Papayas"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"passionsfrucht","name":"Passionsfrucht","synonyme":["Maracuja"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"Nur kleine Mengen.","quelle_kochenohne":"geeignet"},{"id":"pfirsich","name":"Pfirsich","synonyme":["Pfirsiche"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"physalis","name":"Physalis","synonyme":["Kapstachelbeere"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"preiselbeere","name":"Preiselbeere","synonyme":["Preiselbeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"quitte","name":"Quitte","synonyme":["Quitten"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"rosinen","name":"Rosinen","synonyme":["Sultaninen","Weinbeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"Nur ungeschwefelt, stark salicylathaltig.","quelle_kochenohne":null},{"id":"sauerkirsche","name":"Sauerkirsche","synonyme":["Sauerkirschen","Weichsel"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"stachelbeere","name":"Stachelbeere","synonyme":["Stachelbeeren"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"sternfrucht","name":"Sternfrucht","synonyme":["Karambole"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"trauben","name":"Trauben","synonyme":["Weintrauben","Trauben hell","Trauben blau"],"kategorie":"Obst","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"wassermelone","name":"Wassermelone","synonyme":[],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"Uneinheitlich bewertet.","quelle_kochenohne":"geeignet"},{"id":"zitrone","name":"Zitrone","synonyme":["Zitronen","Zitronensaft"],"kategorie":"Obst","stufe":2,"merkmale":["liberator"],"hinweis":"Zitrusfrucht, als Würze in kleiner Menge individuell testen, Alternative Verjus.","quelle_kochenohne":"nicht geeignet"},{"id":"zwetschge","name":"Zwetschge","synonyme":["Zwetschgen","Pflaume","Zwetschke"],"kategorie":"Obst","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, besser verträglich als andere Pflaumen.","quelle_kochenohne":"nicht geeignet"},{"id":"blutwurst","name":"Blutwurst","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":null},{"id":"buendnerfleisch","name":"Bündnerfleisch","synonyme":["Viande des Grisons"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"Luftgetrocknet, lang gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"cervelat","name":"Cervelat","synonyme":["Cervela","Servela"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"Brühwurst, leicht geräuchert, individuell unterschiedlich.","quelle_kochenohne":"nicht geeignet"},{"id":"chorizo","name":"Chorizo","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Rohwurst, fermentiert.","quelle_kochenohne":null},{"id":"coppa","name":"Coppa","synonyme":["Lonza"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":null},{"id":"corned-beef","name":"Corned Beef","synonyme":["Fleischkonserve"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"Konserve.","quelle_kochenohne":null},{"id":"currywurst","name":"Currywurst","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"Brühwurst mit Tomatensauce und Curry.","quelle_kochenohne":"nicht geeignet"},{"id":"dry-aged-beef","name":"Dry Aged Beef","synonyme":["Trocken gereiftes Rindfleisch"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Lange Reifung erhöht Histamin.","quelle_kochenohne":null},{"id":"ente-frisch","name":"Ente frisch","synonyme":["Ente"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0, hoch verderblich, nur ganz frisch.","quelle_kochenohne":"nicht geeignet"},{"id":"fleisch-reste-aufgewaermt","name":"Fleisch Reste aufgewärmt","synonyme":["Resten","Aufgewärmtes Fleisch"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Histamin steigt bei Lagerung, Reste rasch kühlen oder tiefkühlen.","quelle_kochenohne":null},{"id":"fleischkaese","name":"Fleischkäse","synonyme":["Leberkäse"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gut, Reste schlechter.","quelle_kochenohne":null},{"id":"geraeucherte-wurst","name":"Geräucherte Wurst","synonyme":["Räucherwurst","Rauchwurst"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"geraeuchertes-fleisch","name":"Geräuchertes Fleisch","synonyme":["Rauchfleisch","Kassler","Rippli geräuchert","Schüfeli"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"hackfleisch-abgepackt","name":"Hackfleisch abgepackt","synonyme":["Hackfleisch Schale","Hackfleisch verpackt"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Selbst frisch gehackt oder beim Metzger frisch gewolft besser.","quelle_kochenohne":"nicht geeignet"},{"id":"hackfleisch-frisch","name":"Hackfleisch frisch","synonyme":["Gehacktes","Faschiertes","Hackfleisch Rind"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"SIGHI: 0 nur bei Verzehr unmittelbar nach Herstellung; hier 1, weil der Eintrag auch Hackfleisch vom Kauftag umfasst.","quelle_kochenohne":"geeignet"},{"id":"hamburger-patty","name":"Hamburger Patty","synonyme":["Burger","Hacktätschli"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gebraten.","quelle_kochenohne":null},{"id":"innereien","name":"Innereien","synonyme":["Nieren","Kutteln","Herz","Zunge","Magen"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Sehr rasch verderblich.","quelle_kochenohne":"nicht geeignet"},{"id":"jagdwurst","name":"Jagdwurst","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kalbfleisch-frisch","name":"Kalbfleisch frisch","synonyme":["Kalb","Kalbsplätzli","Kalbsschnitzel"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kalbsbratwurst","name":"Kalbsbratwurst","synonyme":["Bratwurst","OLMA-Bratwurst","St. Galler Bratwurst"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gebraten individuell oft besser als geräucherte Würste.","quelle_kochenohne":"nicht geeignet"},{"id":"kaninchen","name":"Kaninchen","synonyme":["Kaninchenfleisch"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"kochenohne: nicht geeignet (zählt Kaninchen zum Wild); eigene Einschätzung, nicht SIGHI-geprüft: frisches Zuchtkaninchen wie anderes Frischfleisch.","quelle_kochenohne":"nicht geeignet"},{"id":"kebab","name":"Kebab","synonyme":["Döner"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Fleisch lange am Spiess, oft gewürzt, Frische unklar.","quelle_kochenohne":null},{"id":"kochschinken","name":"Kochschinken","synonyme":["Schinken gekocht","Hinterschinken","Beinschinken"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch aufgeschnitten, nicht lange offen lagern.","quelle_kochenohne":null},{"id":"lammfleisch-frisch","name":"Lammfleisch frisch","synonyme":["Lamm","Lammkotelett","Hammel"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"landjaeger","name":"Landjäger","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Rohwurst, geräuchert und getrocknet.","quelle_kochenohne":null},{"id":"leber","name":"Leber","synonyme":["Kalbsleber","Geflügelleber"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Innereien sehr rasch verderblich.","quelle_kochenohne":"nicht geeignet"},{"id":"leberwurst","name":"Leberwurst","synonyme":["Leberpastete","Pâté"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"lyoner","name":"Lyoner","synonyme":["Fleischwurst","Aufschnitt"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Unverräucherte Brühwurst ähnlich Mortadella, frisch aufgeschnitten rasch verbrauchen.","quelle_kochenohne":null},{"id":"mett","name":"Mett","synonyme":["Mettwurst","Hackepeter","Zwiebelmett"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Roh, teils fermentiert.","quelle_kochenohne":"nicht geeignet"},{"id":"mortadella","name":"Mortadella","synonyme":["Bierschinken","Frische Schnittwurst"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch aufgeschnitten, rasch verbrauchen.","quelle_kochenohne":"geeignet"},{"id":"mostbroeckli","name":"Mostbröckli","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"Gepökelt, geräuchert und getrocknet.","quelle_kochenohne":"nicht geeignet"},{"id":"pancetta","name":"Pancetta","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":null},{"id":"pferdefleisch","name":"Pferdefleisch","synonyme":["Pferd"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":null},{"id":"poulet-frisch","name":"Poulet frisch","synonyme":["Huhn","Hühnchen","Hähnchen","Pouletbrust","Hendl"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Rasch verderblich, frisch verarbeiten oder tiefkühlen.","quelle_kochenohne":"geeignet"},{"id":"pouletgeschnetzeltes","name":"Pouletgeschnetzeltes","synonyme":["Geschnetzeltes Zürcher Art"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch zubereitet gut, Saucen mit Wein oder Pilzen beachten.","quelle_kochenohne":null},{"id":"rindfleisch-frisch","name":"Rindfleisch frisch","synonyme":["Rind","Beef","Rindsfilet","Entrecôte","Siedfleisch"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch oder tiefgekühlt gut, lange abgehangen (Dry Aged) schlechter.","quelle_kochenohne":"geeignet"},{"id":"rohschinken","name":"Rohschinken","synonyme":["Prosciutto","Parmaschinken","Serrano","Rohschinken luftgetrocknet","Schinken roh","Schinken geräuchert"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"Lang gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"salami","name":"Salami","synonyme":["Salametti"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Rohwurst, fermentiert.","quelle_kochenohne":"nicht geeignet"},{"id":"salsiz","name":"Salsiz","synonyme":[],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Rohwurst, fermentiert.","quelle_kochenohne":null},{"id":"saucisson","name":"Saucisson","synonyme":["Saucisson vaudois","Waadtländer Saucisson"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Geräuchert, Rohwurst.","quelle_kochenohne":null},{"id":"schweinefleisch-frisch","name":"Schweinefleisch frisch","synonyme":["Schwein","Schweinsplätzli","Schweinskotelett"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Umstritten, kann gut verträglich sein, sehr verderblich.","quelle_kochenohne":"geeignet"},{"id":"schweinsbratwurst","name":"Schweinsbratwurst","synonyme":["Rostbratwurst"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gebraten individuell oft besser als geräucherte Würste.","quelle_kochenohne":"nicht geeignet"},{"id":"schueblig","name":"Schüblig","synonyme":["St. Galler Schüblig"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"Geräucherte Brühwurst.","quelle_kochenohne":null},{"id":"speck","name":"Speck","synonyme":["Bauchspeck","Bacon","Lardo"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich"],"hinweis":"Geräuchert und gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"streichwurst","name":"Streichwurst","synonyme":["Teewurst","Braunschweiger"],"kategorie":"Fleisch \u0026 Wurst","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Rohwurst, fermentiert.","quelle_kochenohne":"nicht geeignet"},{"id":"tatar","name":"Tatar","synonyme":["Beefsteak Tatar"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Roh, Frische entscheidend.","quelle_kochenohne":null},{"id":"truthahn-frisch","name":"Truthahn frisch","synonyme":["Trute","Pute","Putenbrust","Trutenbrust"],"kategorie":"Fleisch \u0026 Wurst","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"wienerli","name":"Wienerli","synonyme":["Wiener Würstchen","Frankfurter","Würstchen","Bockwurst"],"kategorie":"Fleisch \u0026 Wurst","stufe":2,"merkmale":["histaminreich"],"hinweis":"Brühwurst, geräuchert.","quelle_kochenohne":"nicht geeignet"},{"id":"wild","name":"Wild","synonyme":["Reh","Hirsch","Wildschwein","Gämse"],"kategorie":"Fleisch \u0026 Wurst","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, Fleischreifung, frisches Wildschwein verträglich.","quelle_kochenohne":"nicht geeignet"},{"id":"aal-frisch","name":"Aal frisch","synonyme":["Aal"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch zubereitet.","quelle_kochenohne":"geeignet"},{"id":"aal-geraeuchert","name":"Aal geräuchert","synonyme":["Räucheraal"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"adlerfisch","name":"Adlerfisch","synonyme":["Umberfisch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"austern","name":"Austern","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","liberator","verderblich-frische-wichtig"],"hinweis":"Hoch verderblich.","quelle_kochenohne":null},{"id":"brachse","name":"Brachse","synonyme":["Flussbrasse","Breitling","Brasse"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"crevetten","name":"Crevetten","synonyme":["Garnelen","Shrimps","Scampi","Gambas","Garnele"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Tiefgekühlt besser, Allergie abgrenzen.","quelle_kochenohne":"nicht geeignet"},{"id":"dorade","name":"Dorade","synonyme":["Goldbrasse","Meerbrasse"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"egli","name":"Egli","synonyme":["Eglifilet","Flussbarsch","Barsch","Kretzer"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"felchen","name":"Felchen","synonyme":["Felchen frisch","Renke"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"fischkonserve-allgemein","name":"Fischkonserve allgemein","synonyme":["Fisch Dose"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"Eingelegt, mariniert, gesalzen oder getrocknet schlecht.","quelle_kochenohne":"nicht geeignet"},{"id":"fischsauce","name":"Fischsauce","synonyme":["Nam Pla","Fischsosse"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":"nicht geeignet"},{"id":"fischstaebchen","name":"Fischstäbchen","synonyme":["Fischknusperli"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":1,"merkmale":[],"hinweis":"Tiefkühlprodukt, meist gut, Panade beachten.","quelle_kochenohne":"geeignet"},{"id":"forelle-frisch","name":"Forelle frisch","synonyme":["Forelle","Bachforelle","Lachsforelle"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Fangfrisch oder tiefgekühlt gut.","quelle_kochenohne":"geeignet"},{"id":"forelle-geraeuchert","name":"Forelle geräuchert","synonyme":["Räucherforelle"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"hecht","name":"Hecht","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"heilbutt","name":"Heilbutt","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hering","name":"Hering","synonyme":["Matjes","Rollmops","Bismarckhering","Salzhering","Heringssalat","Matjessalat"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"Mariniert, gesalzen oder geräuchert.","quelle_kochenohne":"nicht geeignet"},{"id":"hoki","name":"Hoki","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hummer","name":"Hummer","synonyme":["Languste","Krebs"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kabeljau-frisch","name":"Kabeljau frisch","synonyme":["Dorsch","Kabeljau"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch oder tiefgekühlt gut.","quelle_kochenohne":"geeignet"},{"id":"karpfen","name":"Karpfen","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kaviar","name":"Kaviar","synonyme":["Fischrogen","Lachskaviar"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":null},{"id":"knurrhahn","name":"Knurrhahn","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"krabben","name":"Krabben","synonyme":["Krabbe","Taschenkrebs","Flusskrebs","Krebse"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Tiefgekühlt oder ganz frisch.","quelle_kochenohne":"nicht geeignet"},{"id":"lachs-frisch","name":"Lachs frisch","synonyme":["Lachs","Lachsfilet","Salm"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Fangfrisch oder tiefgekühlt besser als Kühltheke.","quelle_kochenohne":"geeignet"},{"id":"lachs-gebeizt","name":"Lachs gebeizt","synonyme":["Graved Lachs"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"lachs-geraeuchert","name":"Lachs geräuchert","synonyme":["Rauchlachs","Räucherlachs","Lachsaufschnitt","Lachssalat"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"SIGHI: 2 für Räucherlachs, aber 3 für Räucherfisch allgemein; hier der strengere Wert.","quelle_kochenohne":"nicht geeignet"},{"id":"lengfisch","name":"Lengfisch","synonyme":["Leng"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"makrele-frisch","name":"Makrele frisch","synonyme":["Makrele"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Rascher Histaminanstieg, nur sehr frisch.","quelle_kochenohne":null},{"id":"makrele-geraeuchert","name":"Makrele geräuchert","synonyme":["Räuchermakrele","Makrele eingelegt"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"meerbarbe","name":"Meerbarbe","synonyme":["Rotbarbe","Rouget"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"meeresfruechtesalat","name":"Meeresfrüchtesalat","synonyme":["Krabbensalat","Flusskrebssalat","Flusskrebscocktail","Crevettencocktail"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"merlan","name":"Merlan","synonyme":["Wittling"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"muscheln","name":"Muscheln","synonyme":["Miesmuscheln","Venusmuscheln","Schalentiere"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Nur ganz frisch.","quelle_kochenohne":"nicht geeignet"},{"id":"pangasius","name":"Pangasius","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"petersfisch","name":"Petersfisch","synonyme":["Saint-Pierre","Heringskönig"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rascasse","name":"Rascasse","synonyme":["Drachenkopf"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rochen","name":"Rochen","synonyme":["Rochenflügel"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Nur sehr frisch.","quelle_kochenohne":"geeignet"},{"id":"rotbarsch","name":"Rotbarsch","synonyme":["Goldbarsch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"saibling","name":"Saibling","synonyme":["Seesaibling"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":null},{"id":"sardellen","name":"Sardellen","synonyme":["Anchovis","Sardellenfilets"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"Gesalzen gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"sardinen-frisch","name":"Sardinen frisch","synonyme":["Sardine"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Rascher Histaminanstieg.","quelle_kochenohne":null},{"id":"sardinen-konserve","name":"Sardinen Konserve","synonyme":["Ölsardinen"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"schellfisch","name":"Schellfisch","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schleie","name":"Schleie","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schnecken","name":"Schnecken","synonyme":["Escargots","Weinbergschnecken"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"scholle","name":"Scholle","synonyme":["Rotzunge","Limande"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schwertfisch","name":"Schwertfisch","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":1,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Raschen Histaminanstieg beachten, nur sehr frisch.","quelle_kochenohne":"geeignet"},{"id":"seehecht","name":"Seehecht","synonyme":["Hake","Merluza"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"seelachs","name":"Seelachs","synonyme":["Köhler","Alaska-Seelachs","Alaskaseelachs"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"seeteufel","name":"Seeteufel","synonyme":["Lotte","Anglerfisch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"seezunge","name":"Seezunge","synonyme":["Sole"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"steinbeisser","name":"Steinbeisser","synonyme":["Seewolf","Katfisch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"steinbutt","name":"Steinbutt","synonyme":["Turbot","Glattbutt"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"stint","name":"Stint","synonyme":[],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"stockfisch","name":"Stockfisch","synonyme":["Klippfisch","Bacalhau","Trockenfisch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"Getrocknet und gesalzen.","quelle_kochenohne":"nicht geeignet"},{"id":"surimi","name":"Surimi","synonyme":["Krebsfleischimitat"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["andere-amine"],"hinweis":"Verarbeitet, Zusatzstoffe.","quelle_kochenohne":null},{"id":"sushi","name":"Sushi","synonyme":["Sashimi"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Roher Fisch, Sojasauce zusätzlich ungünstig.","quelle_kochenohne":null},{"id":"thunfisch-frisch","name":"Thunfisch frisch","synonyme":["Thon frisch","Thunfischsteak"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"kochenohne: geeignet; SIGHI: 3, Thunfisch pauschal histaminreich, auch frisch.","quelle_kochenohne":"geeignet"},{"id":"thunfisch-konserve","name":"Thunfisch Konserve","synonyme":["Thon","Thonkonserve","Thunfisch Dose","Thunfischsalat","Thunfisch auf Pizza"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"tilapia","name":"Tilapia","synonyme":["Buntbarsch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"tintenfisch","name":"Tintenfisch","synonyme":["Calamari","Oktopus","Sepia"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"victoriabarsch","name":"Victoriabarsch","synonyme":["Nilbarsch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"wels","name":"Wels","synonyme":["Waller","Welsfilet"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"wolfsbarsch","name":"Wolfsbarsch","synonyme":["Loup de mer","Branzino"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":null},{"id":"zander","name":"Zander","synonyme":["Zanderfilet","Hechtbarsch"],"kategorie":"Fisch \u0026 Meeresfrüchte","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"appenzeller","name":"Appenzeller","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"bergkaese","name":"Bergkäse","synonyme":["Alpkäse","Hartkäse","Gereifter Käse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"brie","name":"Brie","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"burrata","name":"Burrata","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"butter","name":"Butter","synonyme":["Süssrahmbutter"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"butterkaese","name":"Butterkäse","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"Junger Schnittkäse.","quelle_kochenohne":"geeignet"},{"id":"buttermilch","name":"Buttermilch","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"camembert","name":"Camembert","synonyme":["Weichkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Je reifer, desto schlechter.","quelle_kochenohne":"nicht geeignet"},{"id":"chaumes","name":"Chaumes","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"cheddar","name":"Cheddar","synonyme":["Chester"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"comte","name":"Comté","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"creme-fra-che","name":"Crème fraîche","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":null},{"id":"edamer","name":"Edamer","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["histaminreich"],"hinweis":"Junger Edamer, länger gereift schlechter.","quelle_kochenohne":"geeignet"},{"id":"emmentaler","name":"Emmentaler","synonyme":["Emmentaler AOP","Emmentaler Käse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"feta","name":"Feta","synonyme":["Schafskäse","Fetakäse","Schafkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["histaminreich"],"hinweis":"In Salzlake gereift, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"frischkaese","name":"Frischkäse","synonyme":["Philadelphia","Doppelrahmfrischkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"fruchtjoghurt","name":"Fruchtjoghurt","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"Auf Fruchtsorte achten (z. B. Erdbeere schlechter).","quelle_kochenohne":null},{"id":"glace-industriell","name":"Glace industriell","synonyme":["Vanilleglace industriell","Eiscreme Fertigprodukt","Vanilleeis industriell"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["liberator"],"hinweis":"Zusatzstoffe und Aromen.","quelle_kochenohne":"nicht geeignet"},{"id":"glace-selbst-gemacht","name":"Glace selbst gemacht","synonyme":["Eiscreme selbstgemacht","Vanilleglace echte Vanille","Vanilleeis echte Vanille"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":[],"hinweis":"Kleine Mengen, Sorte entscheidet.","quelle_kochenohne":"geeignet"},{"id":"glarner-schabziger","name":"Glarner Schabziger","synonyme":["Schabziger","Schabziger Käse","Stöckli"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Lang gereifter Ziger mit Schabziger Klee.","quelle_kochenohne":null},{"id":"gorgonzola","name":"Gorgonzola","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"Blauschimmelkäse.","quelle_kochenohne":"nicht geeignet"},{"id":"gouda-alt","name":"Gouda alt","synonyme":["Gouda mittelalt"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"gouda-jung","name":"Gouda jung","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"Grosse Mengen evtl. schlechter.","quelle_kochenohne":"geeignet"},{"id":"griechischer-joghurt","name":"Griechischer Joghurt","synonyme":["Greek Yogurt","Joghurt griechisch"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"gruyere","name":"Gruyère","synonyme":["Greyerzer"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Lang gereifter Hartkäse.","quelle_kochenohne":"nicht geeignet"},{"id":"halloumi","name":"Halloumi","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"harzer-kaese","name":"Harzer Käse","synonyme":["Harzer","Quargel","Sauermilchkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"hobelkaese","name":"Hobelkäse","synonyme":["L'Etivaz","Berner Alpkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"huettenkaese","name":"Hüttenkäse","synonyme":["Cottage Cheese","Körniger Frischkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"joghurt","name":"Joghurt","synonyme":["Jogurt","Naturjoghurt","Jogurt nature","Naturjoghurt stichfest"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"Bakterienkulturen, Naturjoghurt frisch meist gut.","quelle_kochenohne":"geeignet"},{"id":"kaffeerahm","name":"Kaffeerahm","synonyme":["Kaffeesahne"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"kefir","name":"Kefir","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"kokosmilch","name":"Kokosmilch","synonyme":["Kokosmilch Dose","Kokoscreme"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":[],"hinweis":"Zusatzstoffe beachten.","quelle_kochenohne":"geeignet"},{"id":"kondensmilch","name":"Kondensmilch","synonyme":["Kaffeemilch","Kondensmilch gezuckert"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kaesefondue","name":"Käsefondue","synonyme":["Fondue","Moitié-moitié"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine","dao-blocker"],"hinweis":"Gereifter Käse plus Weisswein und Kirsch.","quelle_kochenohne":"nicht geeignet"},{"id":"laktosefreie-milch","name":"Laktosefreie Milch","synonyme":["Milch laktosefrei"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["histaminreich"],"hinweis":"Evtl. leicht histaminhaltig.","quelle_kochenohne":"geeignet"},{"id":"limburger","name":"Limburger","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"livarot","name":"Livarot","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"manchego","name":"Manchego","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"mascarpone","name":"Mascarpone","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"milch","name":"Milch","synonyme":["Vollmilch","Kuhmilch","Pastmilch","UHT-Milch"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"Pasteurisiert oder UHT, keine Rohmilch.","quelle_kochenohne":"geeignet"},{"id":"milchpulver","name":"Milchpulver","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":[],"hinweis":"Uneinheitlich, kann auch verträglich sein.","quelle_kochenohne":null},{"id":"mozzarella","name":"Mozzarella","synonyme":["Mozzarella di Bufala","Büffelmozzarella"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gut, nicht lange offen lagern.","quelle_kochenohne":"geeignet"},{"id":"munster","name":"Munster","synonyme":["Münsterkäse","Munsterkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"mutschli","name":"Mutschli","synonyme":["Bergmutschli"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"paneer","name":"Paneer","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"parmesan","name":"Parmesan","synonyme":["Parmigiano","Grana Padano","Reibkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"pecorino","name":"Pecorino","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"quark","name":"Quark","synonyme":["Topfen","Speisequark","Magerquark"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"raclette-gericht","name":"Raclette (Gericht)","synonyme":["Raclette-Essen"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Käse, dazu oft Essiggurken und Wein.","quelle_kochenohne":null},{"id":"raclettekaese","name":"Raclettekäse","synonyme":["Raclette"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Halbhartkäse, kurz gereifte Sorten eher besser.","quelle_kochenohne":"nicht geeignet"},{"id":"rahm","name":"Rahm","synonyme":["Sahne","Vollrahm","Schlagrahm","Halbrahm"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"ricotta","name":"Ricotta","synonyme":["Ziger"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rohmilch","name":"Rohmilch","synonyme":["Vorzugsmilch","Rohmilchprodukte","Rohmilchkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0 bei ganz frischer Rohmilch, hier 2, weil die höhere Keimzahl rasch Histamin bildet.","quelle_kochenohne":"nicht geeignet"},{"id":"romadur","name":"Romadur","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"roquefort","name":"Roquefort","synonyme":["Blauschimmelkäse","Schimmelkäse"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"rougette","name":"Rougette","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sauermilch","name":"Sauermilch","synonyme":["Dickmilch"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"saurer-halbrahm","name":"Saurer Halbrahm","synonyme":["Sauerrahm","Schmand","Saure Sahne"],"kategorie":"Milchprodukte \u0026 Käse","stufe":1,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"sbrinz","name":"Sbrinz","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Extrahartkäse, sehr lange gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"schmelzkaese","name":"Schmelzkäse","synonyme":["Streichkäse","Käsescheiben Schmelz","Scheibletten"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich"],"hinweis":"Oft aus gereiftem Käse, Phosphate.","quelle_kochenohne":"nicht geeignet"},{"id":"tilsiter","name":"Tilsiter","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Halbhartkäse, mild jünger eher besser.","quelle_kochenohne":"nicht geeignet"},{"id":"tomme","name":"Tomme","synonyme":["Tomme vaudoise"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Weichkäse, jung eher besser.","quelle_kochenohne":"nicht geeignet"},{"id":"tete-de-moine","name":"Tête de Moine","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"vacherin-fribourgeois","name":"Vacherin Fribourgeois","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"vacherin-mont-dor","name":"Vacherin Mont-d'Or","synonyme":[],"kategorie":"Milchprodukte \u0026 Käse","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Weichkäse, stark gereift.","quelle_kochenohne":"nicht geeignet"},{"id":"ziegenfrischkaese","name":"Ziegenfrischkäse","synonyme":["Chèvre frais","Ziegenkäse jung"],"kategorie":"Milchprodukte \u0026 Käse","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"ziegenkaese-gereift","name":"Ziegenkäse gereift","synonyme":["Chèvre","Ziegenrolle"],"kategorie":"Milchprodukte \u0026 Käse","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":null},{"id":"ei-durchgegart","name":"Ei durchgegart","synonyme":["Hühnerei","Eier","Ei gekocht","Spiegelei","Rührei","Eiweiss gekocht"],"kategorie":"Eier","stufe":1,"merkmale":["liberator"],"hinweis":"Kleine Mengen gut, Eiklar roh gilt als Liberator.","quelle_kochenohne":"geeignet"},{"id":"eigelb","name":"Eigelb","synonyme":["Eidotter"],"kategorie":"Eier","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"eiklar-roh","name":"Eiklar roh","synonyme":["Eiweiss roh","Eischnee"],"kategorie":"Eier","stufe":1,"merkmale":["liberator"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, vor allem roh, aber auch gekocht als Liberator beschrieben.","quelle_kochenohne":"nicht geeignet"},{"id":"wachtelei","name":"Wachtelei","synonyme":["Wachteleier"],"kategorie":"Eier","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"amaranth","name":"Amaranth","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"birchermueesli","name":"Birchermüesli","synonyme":["Bircher"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gut, Nüsse und Zitrusfrüchte beachten, nicht lange stehen lassen.","quelle_kochenohne":null},{"id":"blaetterteig","name":"Blätterteig","synonyme":["Kuchenteig","Mürbeteig"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"buchweizen","name":"Buchweizen","synonyme":["Buchweizenmehl"],"kategorie":"Getreide \u0026 Backwaren","stufe":2,"merkmale":[],"hinweis":"Nur problematisch, wenn nicht gründlich geschält (SIGHI mit Fragezeichen).","quelle_kochenohne":"nicht geeignet"},{"id":"bulgur","name":"Bulgur","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"cornflakes","name":"Cornflakes","synonyme":["Maisflocken"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"Malzextrakt in kleiner Menge.","quelle_kochenohne":null},{"id":"couscous","name":"Couscous","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"dinkel","name":"Dinkel","synonyme":["Dinkelmehl","Spelz","Urdinkel"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"dinkel-salzstangen","name":"Dinkel-Salzstangen","synonyme":["Dinkelsalzstangen"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"dinkelteigwaren","name":"Dinkelteigwaren","synonyme":["Dinkelnudeln","Vollkornnudeln Dinkel"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"eierteigwaren","name":"Eierteigwaren","synonyme":["Eiernudeln","Spätzli","Knöpfli"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":null},{"id":"gerste","name":"Gerste","synonyme":["Rollgerste","Graupen"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"gipfeli","name":"Gipfeli","synonyme":["Croissant","Buttergipfeli"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"griess","name":"Griess","synonyme":["Hartweizengriess","Weichweizengriess"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"gruenkern","name":"Grünkern","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hafer","name":"Hafer","synonyme":["Haferflocken","Haferkleie","Getreideflocken"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hefebrot","name":"Hefebrot","synonyme":["Brot","Weissbrot","Ruchbrot","Halbweissbrot"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"hefefreies-brot","name":"Hefefreies Brot","synonyme":["Brot ohne Hefe","Backwaren ohne Hefe","Roggenbrot hefefrei"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hirse","name":"Hirse","synonyme":["Hirseflocken"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"knaeckebrot","name":"Knäckebrot","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"laugengebaeck","name":"Laugengebäck","synonyme":["Brezel","Laugenbrötli","Bretzel"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"mais-polenta","name":"Mais Polenta","synonyme":["Polenta","Maisgriess","Maismehl"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"maiswaffeln","name":"Maiswaffeln","synonyme":["Mais-Reis-Knäckebrot","Maiscracker"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"mueesli","name":"Müesli","synonyme":["Müsli","Knuspermüesli","Granola"],"kategorie":"Getreide \u0026 Backwaren","stufe":2,"merkmale":["liberator"],"hinweis":"Nüsse und Dörrobst machen den Unterschied, Hafer allein gut.","quelle_kochenohne":null},{"id":"paniermehl","name":"Paniermehl","synonyme":["Semmelbrösel"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"pizza","name":"Pizza","synonyme":["Pizza Margherita"],"kategorie":"Getreide \u0026 Backwaren","stufe":2,"merkmale":["histaminreich","liberator"],"hinweis":"Tomate und Käse, belagsabhängig.","quelle_kochenohne":"nicht geeignet"},{"id":"pumpernickel","name":"Pumpernickel","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"Roggenvollkornbrot, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"quinoa","name":"Quinoa","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"reis","name":"Reis","synonyme":["Basmatireis","Jasminreis","Risottoreis","Vollkornreis"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Gekochten Reis nicht lange warm stehen lassen.","quelle_kochenohne":"geeignet"},{"id":"reisnudeln","name":"Reisnudeln","synonyme":["Glasnudeln Reis","Reisteigwaren"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"reiswaffeln","name":"Reiswaffeln","synonyme":["Reiscracker"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"roggen","name":"Roggen","synonyme":["Roggenmehl","Roggenbrot"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"Nur knapp verträglich.","quelle_kochenohne":"geeignet"},{"id":"sauerteigbrot","name":"Sauerteigbrot","synonyme":["Sauerteig"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":["andere-amine"],"hinweis":"Fermentiert, individuell testen.","quelle_kochenohne":null},{"id":"teigwaren","name":"Teigwaren","synonyme":["Pasta","Spaghetti","Nudeln","Hörnli","Penne","Weizennudeln"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, Dinkel-, Reis- oder Maisteigwaren als Alternative.","quelle_kochenohne":"nicht geeignet"},{"id":"tortilla-chips-natur","name":"Tortilla-Chips natur","synonyme":["Tortillachips","Nachos natur"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"Ungewürzt, Sorte ohne Geschmacksverstärker wählen.","quelle_kochenohne":"geeignet"},{"id":"vollkornbrot","name":"Vollkornbrot","synonyme":["Körnerbrot","Mehrkornbrot"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"Je nach Körnern und Saaten (z. B. Sonnenblumenkerne) unterschiedlich.","quelle_kochenohne":null},{"id":"weizenkeime","name":"Weizenkeime","synonyme":["Weizenkeimöl"],"kategorie":"Getreide \u0026 Backwaren","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"weizenmehl","name":"Weizenmehl","synonyme":["Weizen","Weissmehl","Halbweissmehl","Weizenprodukte"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"waehe","name":"Wähe","synonyme":["Gemüsewähe","Früchtewähe"],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"Belag entscheidet.","quelle_kochenohne":null},{"id":"zopf","name":"Zopf","synonyme":["Butterzopf","Züpfe"],"kategorie":"Getreide \u0026 Backwaren","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"zwieback","name":"Zwieback","synonyme":[],"kategorie":"Getreide \u0026 Backwaren","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"ackerbohne","name":"Ackerbohne","synonyme":["Saubohne","Dicke Bohne","Favabohne"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"bohnen-getrocknet","name":"Bohnen getrocknet","synonyme":["Kidneybohnen","Weisse Bohnen","Borlotti","Schwarze Bohnen"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Gut gekocht, Konserve eher schlechter.","quelle_kochenohne":"nicht geeignet"},{"id":"erbsen-getrocknet","name":"Erbsen getrocknet","synonyme":["Schälerbsen","Erbsensuppe"],"kategorie":"Hülsenfrüchte","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"falafel","name":"Falafel","synonyme":[],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Kichererbsen, frisch frittiert besser.","quelle_kochenohne":null},{"id":"hummus","name":"Hummus","synonyme":["Humus"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["liberator"],"hinweis":"Kichererbsen, Sesam und Zitrone, Menge entscheidet.","quelle_kochenohne":null},{"id":"kichererbsen","name":"Kichererbsen","synonyme":["Kichererbse"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Gut gekocht, kleine Mengen individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"linsen","name":"Linsen","synonyme":["Rote Linsen","Berglinsen","Belugalinsen"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Gut gekocht, kleine Mengen individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"lupinen","name":"Lupinen","synonyme":["Lupine","Lupinenmehl"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Häufiges Allergen, Allergie ärztlich abgrenzen.","quelle_kochenohne":"nicht geeignet"},{"id":"miso","name":"Miso","synonyme":[],"kategorie":"Hülsenfrüchte","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":null},{"id":"mungobohnen","name":"Mungobohnen","synonyme":[],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Hülsenfrucht, Sprossen frisch besser verträglich.","quelle_kochenohne":"nicht geeignet"},{"id":"raeuchertofu","name":"Räuchertofu","synonyme":["Tofu geräuchert"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sojabohnen","name":"Sojabohnen","synonyme":["Soja","Edamame","Sojamehl"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sojadrink","name":"Sojadrink","synonyme":["Sojamilch"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sojajoghurt","name":"Sojajoghurt","synonyme":["Sojajogurt"],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sojasauce","name":"Sojasauce","synonyme":["Shoyu","Tamari","Sojasosse"],"kategorie":"Hülsenfrüchte","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":"nicht geeignet"},{"id":"tempeh","name":"Tempeh","synonyme":[],"kategorie":"Hülsenfrüchte","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":null},{"id":"tofu","name":"Tofu","synonyme":[],"kategorie":"Hülsenfrüchte","stufe":2,"merkmale":[],"hinweis":"Uneinheitlich bewertet, Naturtofu frisch besser als geräuchert.","quelle_kochenohne":"nicht geeignet"},{"id":"cashew","name":"Cashew","synonyme":["Cashewnüsse","Cashewkerne"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":["andere-amine","liberator"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"chiasamen","name":"Chiasamen","synonyme":["Chia"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"erdnuss","name":"Erdnuss","synonyme":["Erdnüsse","Erdnussbutter","Erdnussmus"],"kategorie":"Nüsse \u0026 Samen","stufe":2,"merkmale":["liberator"],"hinweis":"Botanisch Hülsenfrucht, Allergie ärztlich abgrenzen.","quelle_kochenohne":"nicht geeignet"},{"id":"flohsamen","name":"Flohsamen","synonyme":["Flohsamenschalen"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"hanfsamen","name":"Hanfsamen","synonyme":["Hanfnüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"haselnuss","name":"Haselnuss","synonyme":["Haselnüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"Kleine Mengen gut, grosse Mengen schlechter.","quelle_kochenohne":"geeignet"},{"id":"kastanie","name":"Kastanie","synonyme":["Marroni","Esskastanie","Maroni","Esskastanien"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kokosraspel","name":"Kokosraspel","synonyme":["Kokosflocken","Kokoschips"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kuerbiskerne","name":"Kürbiskerne","synonyme":[],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":["andere-amine"],"hinweis":"In üblichen Mengen verträglich.","quelle_kochenohne":"geeignet"},{"id":"leinsamen","name":"Leinsamen","synonyme":["Lein"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"macadamia","name":"Macadamia","synonyme":["Macadamianüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"mandel","name":"Mandel","synonyme":["Mandeln","Mandelmus"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"Uneinheitlich bewertet, meist mässig gut.","quelle_kochenohne":"geeignet"},{"id":"mohn","name":"Mohn","synonyme":["Mohnsamen"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"Nur kleine Mengen.","quelle_kochenohne":"geeignet"},{"id":"nussmischung","name":"Nussmischung","synonyme":["Studentenfutter","Nüsse gemischt"],"kategorie":"Nüsse \u0026 Samen","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Mit Dörrfrüchten, oft auch Erdnüsse.","quelle_kochenohne":null},{"id":"paranuss","name":"Paranuss","synonyme":["Paranüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"Max. 1 bis 2 Nüsse pro Tag.","quelle_kochenohne":"geeignet"},{"id":"pekannuss","name":"Pekannuss","synonyme":["Pecannuss","Pekannüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pinienkerne","name":"Pinienkerne","synonyme":["Pinienkern"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pistazie","name":"Pistazie","synonyme":["Pistazien"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"sesam","name":"Sesam","synonyme":["Sesamsamen","Tahini","Sesampaste"],"kategorie":"Nüsse \u0026 Samen","stufe":1,"merkmale":[],"hinweis":"Allergie ärztlich abgrenzen.","quelle_kochenohne":"geeignet"},{"id":"sonnenblumenkerne","name":"Sonnenblumenkerne","synonyme":[],"kategorie":"Nüsse \u0026 Samen","stufe":2,"merkmale":["liberator"],"hinweis":"kochenohne: geeignet; SIGHI: 2.","quelle_kochenohne":"geeignet"},{"id":"tigernuss","name":"Tigernuss","synonyme":["Erdmandel","Tigernüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"walnuss","name":"Walnuss","synonyme":["Baumnuss","Walnüsse","Baumnüsse"],"kategorie":"Nüsse \u0026 Samen","stufe":3,"merkmale":["andere-amine","liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"anis","name":"Anis","synonyme":["Sternanis"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"apfelessig","name":"Apfelessig","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"Kleine Mengen meist gut.","quelle_kochenohne":null},{"id":"aromat","name":"Aromat","synonyme":["Knorr Aromat","Streuwürze"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["andere-amine"],"hinweis":"Enthält Glutamat.","quelle_kochenohne":null},{"id":"balsamico","name":"Balsamico","synonyme":["Aceto balsamico","Balsamessig"],"kategorie":"Gewürze \u0026 Kräuter","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"basilikum","name":"Basilikum","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"bockshornklee","name":"Bockshornklee","synonyme":["Bockshornkleesamen"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"bohnenkraut","name":"Bohnenkraut","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"bouillon","name":"Bouillon","synonyme":["Gemüsebouillon","Fleischbouillon","Brühwürfel","Brühe","Gemüsebrühe mit Hefe"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["andere-amine"],"hinweis":"Mit Hefeextrakt oder Glutamat schlecht, hefefreie Brühe siehe eigener Eintrag.","quelle_kochenohne":"nicht geeignet"},{"id":"brennnessel","name":"Brennnessel","synonyme":["Brennnesselblätter"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["histaminreich"],"hinweis":"kochenohne: geeignet; SIGHI: 2.","quelle_kochenohne":"geeignet"},{"id":"curry","name":"Curry","synonyme":["Currypulver"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["liberator"],"hinweis":"Scharfe Mischungen schlecht, mildes Curry siehe eigener Eintrag.","quelle_kochenohne":"nicht geeignet"},{"id":"curry-mild","name":"Curry mild","synonyme":["Currypulver mild"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"Mildes Curry in kleinen Mengen.","quelle_kochenohne":"geeignet"},{"id":"dill","name":"Dill","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, kleine Mengen meist kein Problem.","quelle_kochenohne":"nicht geeignet"},{"id":"estragon","name":"Estragon","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"fenchelsamen","name":"Fenchelsamen","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"gemuesebruehe-ohne-hefe","name":"Gemüsebrühe ohne Hefe","synonyme":["Bouillon hefefrei","Gemüsebrühe ohne Geschmacksverstärker"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"Ohne Hefeextrakt und Glutamat, Zutatenliste prüfen.","quelle_kochenohne":"geeignet"},{"id":"ingwer","name":"Ingwer","synonyme":["Ingwerwurzel"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"Nur kleine Mengen.","quelle_kochenohne":"geeignet"},{"id":"kardamom","name":"Kardamom","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"koriander-frisch","name":"Koriander frisch","synonyme":["Koriandergrün","Cilantro"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"koriandersamen","name":"Koriandersamen","synonyme":["Koriander gemahlen"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"kreuzkuemmel","name":"Kreuzkümmel","synonyme":["Cumin"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kurkuma","name":"Kurkuma","synonyme":["Gelbwurz"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kuemmel","name":"Kümmel","synonyme":["Kümmelsamen"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"liebstoeckel","name":"Liebstöckel","synonyme":["Maggikraut"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"lorbeer","name":"Lorbeer","synonyme":["Lorbeerblatt"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"maggi-wuerze","name":"Maggi Würze","synonyme":["Flüssigwürze"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Speisewürze.","quelle_kochenohne":null},{"id":"majoran","name":"Majoran","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"meerrettich","name":"Meerrettich","synonyme":["Kren"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":["liberator"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"minze","name":"Minze","synonyme":["Pfefferminze"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"muskatnuss","name":"Muskatnuss","synonyme":["Muskat","Muskatblüte"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":["andere-amine"],"hinweis":"Nur kleine Mengen.","quelle_kochenohne":"geeignet"},{"id":"nelken","name":"Nelken","synonyme":["Gewürznelken"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"Kleine Mengen gut verträglich.","quelle_kochenohne":"geeignet"},{"id":"oregano","name":"Oregano","synonyme":["Origano"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"paprikapulver-edelsuess","name":"Paprikapulver edelsüss","synonyme":["Paprika edelsüss","Paprikapulver"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"paprikapulver-scharf","name":"Paprikapulver scharf","synonyme":["Cayenne","Chilipulver","Rosenpaprika"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"petersilie","name":"Petersilie","synonyme":["Peterli"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pfeffer-schwarz","name":"Pfeffer schwarz","synonyme":["Pfeffer","Pfeffer weiss"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":[],"hinweis":"kochenohne: geeignet; SIGHI: 2, sehr kleine Mengen verträglich.","quelle_kochenohne":"geeignet"},{"id":"reisessig","name":"Reisessig","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"rosmarin","name":"Rosmarin","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"salbei","name":"Salbei","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"salz","name":"Salz","synonyme":["Kochsalz","Meersalz"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schabziger-klee","name":"Schabziger Klee","synonyme":["Blauer Steinklee","Brotklee"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":[],"hinweis":"Gewürz im Glarner Schabziger.","quelle_kochenohne":"nicht geeignet"},{"id":"schnittlauch","name":"Schnittlauch","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet (nur grosse Mengen); eigene Einschätzung: kleine Mengen meist gut.","quelle_kochenohne":"nicht geeignet"},{"id":"senf","name":"Senf","synonyme":["Senfkörner","Moutarde","Dijonsenf"],"kategorie":"Gewürze \u0026 Kräuter","stufe":2,"merkmale":["liberator"],"hinweis":"Senfsaat und Essig.","quelle_kochenohne":"nicht geeignet"},{"id":"thymian","name":"Thymian","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"vanille","name":"Vanille","synonyme":["Vanilleschote","Vanillezucker"],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"In kleinen Mengen verträglich, Vanilleschoten sind fermentiert.","quelle_kochenohne":"geeignet"},{"id":"wasabi","name":"Wasabi","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":1,"merkmale":[],"hinweis":"Oft Meerrettich mit Farbstoff.","quelle_kochenohne":null},{"id":"weinessig","name":"Weinessig","synonyme":["Rotweinessig","Weissweinessig"],"kategorie":"Gewürze \u0026 Kräuter","stufe":3,"merkmale":["histaminreich"],"hinweis":"","quelle_kochenohne":null},{"id":"weisser-essig","name":"Weisser Essig","synonyme":["Branntweinessig","Tafelessig","Essigessenz"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"Histaminärmster Essig, aber nicht histaminfrei, sparsam verwenden.","quelle_kochenohne":"geeignet"},{"id":"zimt","name":"Zimt","synonyme":["Cannelle"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"In üblichen Mengen meist gut.","quelle_kochenohne":"geeignet"},{"id":"zitronengras","name":"Zitronengras","synonyme":[],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"zitronenmelisse","name":"Zitronenmelisse","synonyme":["Melisse"],"kategorie":"Gewürze \u0026 Kräuter","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"chiaoel","name":"Chiaöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"disteloel","name":"Distelöl","synonyme":["Färberdistelöl"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"erdnussoel","name":"Erdnussöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":1,"merkmale":[],"hinweis":"Raffiniert eher gut.","quelle_kochenohne":null},{"id":"ghee","name":"Ghee","synonyme":["Butterschmalz","Bratbutter"],"kategorie":"Öle \u0026 Fette","stufe":1,"merkmale":[],"hinweis":"Je nach Herstellung histaminarm bis leicht histaminhaltig.","quelle_kochenohne":null},{"id":"kakaobutter","name":"Kakaobutter","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"Ohne Kakaotrockenmasse.","quelle_kochenohne":"geeignet"},{"id":"kokosoel","name":"Kokosöl","synonyme":["Kokosfett"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"kuerbiskernoel","name":"Kürbiskernöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":["andere-amine"],"hinweis":"In üblichen Mengen verträglich.","quelle_kochenohne":null},{"id":"leinoel","name":"Leinöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Rasch ranzig, kühl lagern.","quelle_kochenohne":"geeignet"},{"id":"maiskeimoel","name":"Maiskeimöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"margarine","name":"Margarine","synonyme":["Pflanzenmargarine"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"Zusatzstoffe prüfen, Sorten ohne Sonnenblumenöl laut kochenohne.","quelle_kochenohne":"geeignet"},{"id":"mayonnaise","name":"Mayonnaise","synonyme":["Mayo","Mayonnaise Tube"],"kategorie":"Öle \u0026 Fette","stufe":2,"merkmale":["liberator"],"hinweis":"Ei und Essig, kleine Mengen individuell testen.","quelle_kochenohne":"nicht geeignet"},{"id":"olivenoel","name":"Olivenöl","synonyme":["Olivenöl extra vergine"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"palmoel","name":"Palmöl","synonyme":["Palmfett"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rapsoel","name":"Rapsöl","synonyme":["HOLL-Rapsöl"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schwarzkuemmeloel","name":"Schwarzkümmelöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"schweineschmalz","name":"Schweineschmalz","synonyme":["Schmalz"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"sesamoel","name":"Sesamöl","synonyme":["Geröstetes Sesamöl"],"kategorie":"Öle \u0026 Fette","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"sonnenblumenoel","name":"Sonnenblumenöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0, keine Unterscheidung raffiniert/nativ.","quelle_kochenohne":"nicht geeignet"},{"id":"sonnenblumenoel-nativ","name":"Sonnenblumenöl nativ","synonyme":["Sonnenblumenöl kaltgepresst"],"kategorie":"Öle \u0026 Fette","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0, keine Unterscheidung raffiniert/nativ.","quelle_kochenohne":"nicht geeignet"},{"id":"walnussoel","name":"Walnussöl","synonyme":[],"kategorie":"Öle \u0026 Fette","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"agavendicksaft","name":"Agavendicksaft","synonyme":["Agavensirup"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"ahornsirup","name":"Ahornsirup","synonyme":[],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"basler-laeckerli","name":"Basler Läckerli","synonyme":["Läckerli"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Honig, Nüsse, Orangeat, Kirsch.","quelle_kochenohne":null},{"id":"biskuit","name":"Biskuit","synonyme":["Rührkuchen","Cake"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"bonbons","name":"Bonbons","synonyme":["Zältli","Hustenbonbons"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"Farbstoffe und Fruchtaromen beachten.","quelle_kochenohne":null},{"id":"branches","name":"Branches","synonyme":["Frey Branches","Branchli"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"","quelle_kochenohne":null},{"id":"butterguetzli","name":"Butterguetzli","synonyme":["Mailänderli","Butterkekse","Guetzli","Kekse"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"caramel","name":"Caramel","synonyme":["Karamell","Caramelbonbons","Karamellbonbon"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"carobcreme","name":"Carobcreme","synonyme":["Carob","Johannisbrotpulver"],"kategorie":"Süsses","stufe":2,"merkmale":[],"hinweis":"kochenohne: geeignet; SIGHI: 2, SIGHI-Sammelposten Carob.","quelle_kochenohne":"geeignet"},{"id":"dinkelsirup","name":"Dinkelsirup","synonyme":[],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"dunkle-schokolade","name":"Dunkle Schokolade","synonyme":["Schokolade dunkel","Zartbitterschokolade","Bitterschokolade"],"kategorie":"Süsses","stufe":2,"merkmale":["andere-amine"],"hinweis":"Je höher der Kakaoanteil, desto schlechter.","quelle_kochenohne":"nicht geeignet"},{"id":"erdbeerkonfituere","name":"Erdbeerkonfitüre","synonyme":["Erdbeerkonfi"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":null},{"id":"gummibaerchen","name":"Gummibärchen","synonyme":["Fruchtgummi","Gummibärli"],"kategorie":"Süsses","stufe":2,"merkmale":[],"hinweis":"Farb- und Konservierungsstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"honig","name":"Honig","synonyme":["Blütenhonig","Waldhonig"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kakaopulver","name":"Kakaopulver","synonyme":["Kakao","Kakaobohnen"],"kategorie":"Süsses","stufe":2,"merkmale":["andere-amine","liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kaugummi","name":"Kaugummi","synonyme":["Chewing Gum"],"kategorie":"Süsses","stufe":2,"merkmale":[],"hinweis":"Farbstoffe, Süssstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"konfituere","name":"Konfitüre","synonyme":["Konfi","Marmelade","Fruchtaufstrich"],"kategorie":"Süsses","stufe":1,"merkmale":[],"hinweis":"Fruchtsorte entscheidet (Aprikose, Kirsche gut, Erdbeere, Zitrus schlechter).","quelle_kochenohne":null},{"id":"lakritze","name":"Lakritze","synonyme":["Lakritz","Süssholz"],"kategorie":"Süsses","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"lebkuchen","name":"Lebkuchen","synonyme":["Biber","Appenzeller Biber"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator"],"hinweis":"Gewürze, Honig, Mandeln.","quelle_kochenohne":null},{"id":"marzipan","name":"Marzipan","synonyme":["Mandelmasse"],"kategorie":"Süsses","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, kleine Mengen gut verträglich, falls ohne unverträgliche Zusatzstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"meringue","name":"Meringue","synonyme":["Baiser","Meringues"],"kategorie":"Süsses","stufe":1,"merkmale":["liberator"],"hinweis":"Eiklar, durchgebacken besser.","quelle_kochenohne":null},{"id":"milchschokolade","name":"Milchschokolade","synonyme":["Schoggi","Schokolade","Milchschoggi"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"nougat","name":"Nougat","synonyme":["Gianduja"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Kakao und Haselnuss.","quelle_kochenohne":"nicht geeignet"},{"id":"nutella","name":"Nutella","synonyme":["Nuss-Nougat-Creme"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Kakao und Haselnuss.","quelle_kochenohne":null},{"id":"ovomaltine","name":"Ovomaltine","synonyme":["Ovo","Ovomaltine Pulver","Ovomaltine Crunchy"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Kakao und Malz.","quelle_kochenohne":null},{"id":"popcorn","name":"Popcorn","synonyme":[],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"pudding-vanille","name":"Pudding Vanille","synonyme":["Crème Vanille"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"reissirup","name":"Reissirup","synonyme":[],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"rueeblitorte","name":"Rüeblitorte","synonyme":["Aargauer Rüeblitorte"],"kategorie":"Süsses","stufe":1,"merkmale":[],"hinweis":"Nüsse (Mandel, Haselnuss) beachten.","quelle_kochenohne":null},{"id":"schokoladepudding","name":"Schokoladepudding","synonyme":["Schoggicreme"],"kategorie":"Süsses","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":null},{"id":"sesamriegel","name":"Sesamriegel","synonyme":["Sesamkrokant"],"kategorie":"Süsses","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"spekulatius","name":"Spekulatius","synonyme":[],"kategorie":"Süsses","stufe":2,"merkmale":["liberator"],"hinweis":"Gewürze, Weizen.","quelle_kochenohne":"nicht geeignet"},{"id":"stevia","name":"Stevia","synonyme":["Steviolglycoside","E960"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"toblerone","name":"Toblerone","synonyme":[],"kategorie":"Süsses","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"Schokolade, Honig, Mandeln.","quelle_kochenohne":null},{"id":"weisse-schokolade","name":"Weisse Schokolade","synonyme":["Weisse Schoggi"],"kategorie":"Süsses","stufe":1,"merkmale":[],"hinweis":"Ohne Kakaotrockenmasse, Zusätze beachten.","quelle_kochenohne":"geeignet"},{"id":"zucker","name":"Zucker","synonyme":["Kristallzucker","Rohrzucker","Puderzucker"],"kategorie":"Süsses","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"zuger-kirschtorte","name":"Zuger Kirschtorte","synonyme":[],"kategorie":"Süsses","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Enthält Kirsch (Alkohol).","quelle_kochenohne":null},{"id":"alkoholfreier-sekt","name":"Alkoholfreier Sekt","synonyme":["Rimuss","Traubenschaumwein alkoholfrei"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"Traubensaft-Basis eher gut, entalkoholisierter Wein enthält Histamin.","quelle_kochenohne":"geeignet"},{"id":"alkoholfreies-bier","name":"Alkoholfreies Bier","synonyme":[],"kategorie":"Getränke","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":null},{"id":"aperol-spritz","name":"Aperol Spritz","synonyme":["Spritz","Hugo"],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","dao-blocker"],"hinweis":"Schaumwein und Bitter.","quelle_kochenohne":null},{"id":"apfelwein","name":"Apfelwein","synonyme":["Saft vergoren","Cidre","Saurmost","Apfelmost"],"kategorie":"Getränke","stufe":2,"merkmale":["histaminreich","dao-blocker"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"bier","name":"Bier","synonyme":["Lager","Weizenbier","Stange"],"kategorie":"Getränke","stufe":2,"merkmale":["histaminreich","dao-blocker","andere-amine"],"hinweis":"Fermentiert, kochenohne nennt einzelne Biere in kleinen Mengen als möglich.","quelle_kochenohne":"nicht geeignet"},{"id":"chai","name":"Chai","synonyme":["Chai Latte"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Schwarztee und Gewürze.","quelle_kochenohne":null},{"id":"cola","name":"Cola","synonyme":[],"kategorie":"Getränke","stufe":2,"merkmale":[],"hinweis":"Koffein, Farbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"eistee","name":"Eistee","synonyme":["Ice Tea"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Schwarztee-Basis.","quelle_kochenohne":null},{"id":"energy-drink","name":"Energy Drink","synonyme":["Red Bull"],"kategorie":"Getränke","stufe":2,"merkmale":[],"hinweis":"Koffein, Zusatzstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"entkoffeinierter-kaffee","name":"Entkoffeinierter Kaffee","synonyme":["Kafi koffeinfrei"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"fencheltee","name":"Fencheltee","synonyme":[],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"fermentierte-limonade","name":"Fermentierte Limonade","synonyme":["Bionade","Fassbrause"],"kategorie":"Getränke","stufe":2,"merkmale":["andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"fruechtetee","name":"Früchtetee","synonyme":["Hagebuttentee"],"kategorie":"Getränke","stufe":2,"merkmale":[],"hinweis":"Zusammensetzung (Hibiskus, Zitrus) entscheidet.","quelle_kochenohne":"nicht geeignet"},{"id":"gemuesesaft-milchsauer","name":"Gemüsesaft milchsauer","synonyme":["Milchsauer vergorener Gemüsesaft","Randensaft vergoren","Sauerkrautsaft"],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"gluehwein","name":"Glühwein","synonyme":[],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","dao-blocker"],"hinweis":"","quelle_kochenohne":null},{"id":"grapefruitsaft","name":"Grapefruitsaft","synonyme":[],"kategorie":"Getränke","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"gruentee","name":"Grüntee","synonyme":["Grüner Tee","Matcha"],"kategorie":"Getränke","stufe":1,"merkmale":["dao-blocker"],"hinweis":"Schwach aufgebrüht individuell testen.","quelle_kochenohne":"geeignet"},{"id":"hafermilch","name":"Hafermilch","synonyme":["Haferdrink"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"Oft leicht histaminhaltig, da enzymatisch fermentiert.","quelle_kochenohne":"geeignet"},{"id":"himbeersirup","name":"Himbeersirup","synonyme":["Sirup"],"kategorie":"Getränke","stufe":2,"merkmale":["liberator"],"hinweis":"Fruchtsorte entscheidet.","quelle_kochenohne":null},{"id":"histaminarmer-wein","name":"Histaminarmer Wein","synonyme":["Histaminarmer Weisswein"],"kategorie":"Getränke","stufe":1,"merkmale":["dao-blocker"],"hinweis":"Enthält weiterhin Alkohol und Sulfit.","quelle_kochenohne":"geeignet"},{"id":"holunderbluetensirup","name":"Holunderblütensirup","synonyme":["Holundersirup"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"kaffee","name":"Kaffee","synonyme":["Espresso","Kafi","Cappuccino","Espresso normal"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, reizarmer Arabica bei kochenohne geeignet, individuell sehr unterschiedlich.","quelle_kochenohne":"nicht geeignet"},{"id":"kaffee-reizarm","name":"Kaffee reizarm","synonyme":["Arabica säurearm","Espresso reizarm"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"Säurearmer Arabica, individuell testen.","quelle_kochenohne":"geeignet"},{"id":"kakao-getraenk","name":"Kakao Getränk","synonyme":["Heisse Schokolade","Schoggidrink"],"kategorie":"Getränke","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"kamillentee","name":"Kamillentee","synonyme":[],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"karottensaft","name":"Karottensaft","synonyme":["Rüeblisaft","Möhrensaft"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"Nicht milchsauer vergoren.","quelle_kochenohne":"geeignet"},{"id":"kirsch","name":"Kirsch","synonyme":["Kirschwasser"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Klare Spirituose, Alkohol hemmt DAO.","quelle_kochenohne":null},{"id":"klare-spirituosen","name":"Klare Spirituosen","synonyme":["Vodka","Gin","Grappa","Williams","Träsch","Rum weiss","Wodka"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"kochenohne: geeignet; SIGHI: 2, Alkohol hemmt den Histaminabbau.","quelle_kochenohne":"geeignet"},{"id":"kokosdrink","name":"Kokosdrink","synonyme":["Kokosmilch Drink","Kokoswasser"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"kombucha","name":"Kombucha","synonyme":[],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Fermentiert.","quelle_kochenohne":null},{"id":"kraeutertee","name":"Kräutertee","synonyme":["Tee Kräuter"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"Die meisten Kräutertees sind gut.","quelle_kochenohne":"geeignet"},{"id":"likoer","name":"Likör","synonyme":["Liköre"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Zusammensetzung beachten.","quelle_kochenohne":"nicht geeignet"},{"id":"limonade-mit-zusatzstoffen","name":"Limonade mit Zusatzstoffen","synonyme":["Süssgetränke","Softdrinks"],"kategorie":"Getränke","stufe":2,"merkmale":[],"hinweis":"Farbstoffe, Konservierungsmittel.","quelle_kochenohne":"nicht geeignet"},{"id":"limonade-selbst-gemacht","name":"Limonade selbst gemacht","synonyme":["Rhabarberlimonade","Kirschlimonade","Hausgemachte Limonade"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"Mit verträglichem Obst.","quelle_kochenohne":"geeignet"},{"id":"mandeldrink","name":"Mandeldrink","synonyme":["Mandelmilch"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"mate","name":"Mate","synonyme":["Matetee"],"kategorie":"Getränke","stufe":1,"merkmale":["dao-blocker"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"mineralwasser","name":"Mineralwasser","synonyme":["Sprudel","Mineral"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"multivitaminsaft","name":"Multivitaminsaft","synonyme":["Multivitamin"],"kategorie":"Getränke","stufe":2,"merkmale":["liberator"],"hinweis":"Zitrusfrüchte, tropische Früchte.","quelle_kochenohne":null},{"id":"ovomaltine-getraenk","name":"Ovomaltine Getränk","synonyme":["Ovo Drink"],"kategorie":"Getränke","stufe":2,"merkmale":["liberator","andere-amine"],"hinweis":"","quelle_kochenohne":null},{"id":"pfefferminztee","name":"Pfefferminztee","synonyme":["Pfefferminze Tee"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"reisdrink","name":"Reisdrink","synonyme":["Reismilch"],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"Oft leicht histaminhaltig, da enzymatisch fermentiert.","quelle_kochenohne":"geeignet"},{"id":"rivella","name":"Rivella","synonyme":["Rivella rot","Rivella blau"],"kategorie":"Getränke","stufe":null,"merkmale":[],"hinweis":"Keine gesicherten Daten, Milchserum-Basis, individuell testen.","quelle_kochenohne":null},{"id":"rooibos","name":"Rooibos","synonyme":["Rotbuschtee"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"Mischungen beachten.","quelle_kochenohne":null},{"id":"rose","name":"Rosé","synonyme":["Roséwein"],"kategorie":"Getränke","stufe":2,"merkmale":["histaminreich","dao-blocker"],"hinweis":"","quelle_kochenohne":null},{"id":"rotwein","name":"Rotwein","synonyme":["Wein rot"],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","dao-blocker","andere-amine"],"hinweis":"Histamin und Alkohol, typischer Auslöser.","quelle_kochenohne":"nicht geeignet"},{"id":"saft-orange","name":"Saft Orange","synonyme":["Orangensaft","O-Saft"],"kategorie":"Getränke","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"schaumwein","name":"Schaumwein","synonyme":["Prosecco","Champagner","Sekt","Crémant"],"kategorie":"Getränke","stufe":3,"merkmale":["histaminreich","dao-blocker"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"schwarztee","name":"Schwarztee","synonyme":["Tee schwarz","Earl Grey","Schwarzer Tee"],"kategorie":"Getränke","stufe":2,"merkmale":["dao-blocker"],"hinweis":"Gilt als DAO-Blocker.","quelle_kochenohne":"nicht geeignet"},{"id":"schwarztee-schwach","name":"Schwarztee schwach","synonyme":["Schwarztee kurz gezogen"],"kategorie":"Getränke","stufe":1,"merkmale":["dao-blocker"],"hinweis":"Schwach aufgebrüht.","quelle_kochenohne":"geeignet"},{"id":"suessmost","name":"Süssmost","synonyme":["Apfelsaft","Apfelsaft naturtrüb"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"tomatensaft","name":"Tomatensaft","synonyme":[],"kategorie":"Getränke","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"tonic-water","name":"Tonic Water","synonyme":["Bitter Lemon","Chinin"],"kategorie":"Getränke","stufe":2,"merkmale":[],"hinweis":"Enthält Chinin.","quelle_kochenohne":"nicht geeignet"},{"id":"traubensaft","name":"Traubensaft","synonyme":[],"kategorie":"Getränke","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"wasser","name":"Wasser","synonyme":["Hahnenwasser","Leitungswasser"],"kategorie":"Getränke","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"weisswein","name":"Weisswein","synonyme":["Wein weiss"],"kategorie":"Getränke","stufe":2,"merkmale":["histaminreich","dao-blocker"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"whisky","name":"Whisky","synonyme":["Whiskey","Rum","Cognac","Brandy","Weinbrand"],"kategorie":"Getränke","stufe":3,"merkmale":["dao-blocker"],"hinweis":"Fassgereift.","quelle_kochenohne":"nicht geeignet"},{"id":"agar-agar","name":"Agar-Agar","synonyme":["E406","Agar"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, unsichere Datenlage.","quelle_kochenohne":"nicht geeignet"},{"id":"allurarot-ac","name":"Allurarot AC","synonyme":["E129"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"amaranth-farbstoff","name":"Amaranth (Farbstoff)","synonyme":["E123"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff, nicht zu verwechseln mit dem Pseudogetreide.","quelle_kochenohne":"nicht geeignet"},{"id":"ammoniumphosphatide","name":"Ammoniumphosphatide","synonyme":["E442"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Emulgator, oft in Schokolade.","quelle_kochenohne":"nicht geeignet"},{"id":"ascorbinsaeure","name":"Ascorbinsäure","synonyme":["E300","Vitamin C"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"aspartam","name":"Aspartam","synonyme":["E951"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, SIGHI-Sammelposten künstliche Süssstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"azorubin","name":"Azorubin","synonyme":["E122"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"backhefe","name":"Backhefe","synonyme":["Hefe","Frischhefe","Trockenhefe","Hefeteig"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0, verträglich bei hygienischen Produktionsbedingungen, Hefeextrakt separat.","quelle_kochenohne":"nicht geeignet"},{"id":"backpulver","name":"Backpulver","synonyme":["Natron"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"benzoesaeure","name":"Benzoesäure","synonyme":["E210","E211","Natriumbenzoat","Benzoate","E212","E213"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"beta-carotin","name":"Beta-Carotin","synonyme":["E160a","Carotine"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"bha","name":"BHA","synonyme":["E320","Butylhydroxyanisol"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"bht","name":"BHT","synonyme":["E321","Butylhydroxytoluol"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"bierhefe","name":"Bierhefe","synonyme":["Hefeflocken","Edelhefeflocken"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"Verträglich bei hygienischen Produktionsbedingungen, Hefeextrakt separat.","quelle_kochenohne":null},{"id":"braun-fk","name":"Braun FK","synonyme":["E154"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"braun-ht","name":"Braun HT","synonyme":["E155"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"brillantblau-fcf","name":"Brillantblau FCF","synonyme":["E133"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"brillantschwarz-bn","name":"Brillantschwarz BN","synonyme":["E151"],"kategorie":"Zusatzstoffe","stufe":3,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"capsanthin","name":"Capsanthin","synonyme":["E160c","Paprikaextrakt"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"carrageen","name":"Carrageen","synonyme":["E407"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"chinolingelb","name":"Chinolingelb","synonyme":["E104"],"kategorie":"Zusatzstoffe","stufe":3,"merkmale":["liberator"],"hinweis":"Farbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"cochenillerot-a","name":"Cochenillerot A","synonyme":["E124","Ponceau 4R"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"curcumin","name":"Curcumin","synonyme":["E100"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"cyclamat","name":"Cyclamat","synonyme":["E952"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, SIGHI-Sammelposten künstliche Süssstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"eisenoxid","name":"Eisenoxid","synonyme":["E172","Eisenoxide"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0.","quelle_kochenohne":"nicht geeignet"},{"id":"erythrit","name":"Erythrit","synonyme":["E968","Erythritol"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"erythrosin","name":"Erythrosin","synonyme":["E127"],"kategorie":"Zusatzstoffe","stufe":3,"merkmale":["liberator"],"hinweis":"Farbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"gallate","name":"Gallate","synonyme":["E310","E311","E312","Propylgallat"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"gelatine","name":"Gelatine","synonyme":["Gelatine Blatt","Speisegelatine"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, umstritten, kann auch verträglich sein.","quelle_kochenohne":"nicht geeignet"},{"id":"gelborange-s","name":"Gelborange S","synonyme":["E110"],"kategorie":"Zusatzstoffe","stufe":3,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"glutamat","name":"Glutamat","synonyme":["E621","Natriumglutamat","Mononatriumglutamat","MSG","E620","E622","E623","E624","E625","Glutaminsäure"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Geschmacksverstärker, Wirkung bei HIT umstritten.","quelle_kochenohne":"nicht geeignet"},{"id":"glycerin","name":"Glycerin","synonyme":["E422","Glycerol"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0.","quelle_kochenohne":"nicht geeignet"},{"id":"gruen-s","name":"Grün S","synonyme":["E142","Säurebrillantgrün BS"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"guanylate","name":"Guanylate","synonyme":["E627","E628","E629","Dinatriumguanylat","E626"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0.","quelle_kochenohne":"nicht geeignet"},{"id":"guarkernmehl","name":"Guarkernmehl","synonyme":["E412"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":["liberator"],"hinweis":"","quelle_kochenohne":null},{"id":"gummi-arabicum","name":"Gummi arabicum","synonyme":["E414","Akaziengummi"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":["liberator"],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"hefeextrakt","name":"Hefeextrakt","synonyme":["Hefeextrakt Würze"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Wird teils zu Glutamat umgewandelt.","quelle_kochenohne":"nicht geeignet"},{"id":"indigotin","name":"Indigotin","synonyme":["E132","Indigokarmin"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"inosinate","name":"Inosinate","synonyme":["E630","E631","E632","E633","Dinatriuminosinat"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Geschmacksverstärker.","quelle_kochenohne":"nicht geeignet"},{"id":"johannisbrotkernmehl","name":"Johannisbrotkernmehl","synonyme":["E410"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"kaliumtartrat","name":"Kaliumtartrat","synonyme":["E336","Weinsteinbackpulver","Weinstein"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"karmin","name":"Karmin","synonyme":["E120","Cochenille","Echtes Karmin"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"kupfer-chlorophyll","name":"Kupfer-Chlorophyll","synonyme":["E141","Cu-Chlorophyll"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 0.","quelle_kochenohne":"nicht geeignet"},{"id":"litholrubin-bk","name":"Litholrubin BK","synonyme":["E180"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"maisstaerke","name":"Maisstärke","synonyme":["Maizena","Speisestärke","Stärke","Kartoffelstärke"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"malzextrakt","name":"Malzextrakt","synonyme":["Gerstenmalz","Malz"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"nisin","name":"Nisin","synonyme":["E234"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"nitritpoekelsalz","name":"Nitritpökelsalz","synonyme":["E250","Nitrit","Nitrat","E252","Natriumnitrit","E249","E251"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"Natriumnitrit E250, gepökelte Wurstwaren sind separat eingestuft.","quelle_kochenohne":"geeignet"},{"id":"orthophenylphenol","name":"Orthophenylphenol","synonyme":["E231","Natriumorthophenylphenolat","E232"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Schalenbehandlung von Zitrusfrüchten.","quelle_kochenohne":"nicht geeignet"},{"id":"parabene","name":"Parabene","synonyme":["E214","E215","E216","E217","E218","E219"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"patentblau-v","name":"Patentblau V","synonyme":["E131"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"pektin","name":"Pektin","synonyme":["E440","Pektine"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"phosphate","name":"Phosphate","synonyme":["E450","E451","E452","Diphosphate","Polyphosphate"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"In Schmelzkäse und Wurstwaren.","quelle_kochenohne":"nicht geeignet"},{"id":"polysorbate","name":"Polysorbate","synonyme":["E432","E433","E434","E435","E436"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Emulgator, Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"rot-2g","name":"Rot 2G","synonyme":["E128"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"saccharin","name":"Saccharin","synonyme":["E954"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, SIGHI-Sammelposten künstliche Süssstoffe.","quelle_kochenohne":"nicht geeignet"},{"id":"salicylsaeure","name":"Salicylsäure","synonyme":["Salicylate","Salicylat"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Salicylat-Unverträglichkeit ist ärztlich abzugrenzen.","quelle_kochenohne":"nicht geeignet"},{"id":"sorbinsaeure","name":"Sorbinsäure","synonyme":["E200","Kaliumsorbat","E202","E201","E203"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"sorbitanfettsaeureester","name":"Sorbitanfettsäureester","synonyme":["E491","E492","E493","E494","E495"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Emulgator, Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"sulfite","name":"Sulfite","synonyme":["E220","Schwefeldioxid","Sulfit","geschwefelt","E221","E222","E223","E224","E225","E226","E227","E228"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":["liberator"],"hinweis":"In Wein und Dörrobst.","quelle_kochenohne":"nicht geeignet"},{"id":"tartrazin","name":"Tartrazin","synonyme":["E102"],"kategorie":"Zusatzstoffe","stufe":3,"merkmale":["liberator"],"hinweis":"Azofarbstoff.","quelle_kochenohne":"nicht geeignet"},{"id":"thiabendazol","name":"Thiabendazol","synonyme":["E233"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Schalenbehandlung von Zitrusfrüchten und Bananen.","quelle_kochenohne":"nicht geeignet"},{"id":"traganth","name":"Traganth","synonyme":["E413"],"kategorie":"Zusatzstoffe","stufe":2,"merkmale":[],"hinweis":"Einordnung bei HIT wenig belegt.","quelle_kochenohne":"nicht geeignet"},{"id":"vanillin","name":"Vanillin","synonyme":["Vanillearoma"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"Leicht reizend, sparsam verwenden.","quelle_kochenohne":"geeignet"},{"id":"zitronensaeure","name":"Zitronensäure","synonyme":["E330","Citronensäure"],"kategorie":"Zusatzstoffe","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1.","quelle_kochenohne":"nicht geeignet"},{"id":"zuckerkuloer","name":"Zuckerkulör","synonyme":["E150","E150a","Zuckercouleur"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"aepfelsaeure","name":"Äpfelsäure","synonyme":["E296"],"kategorie":"Zusatzstoffe","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":"geeignet"},{"id":"barbecuesauce","name":"Barbecuesauce","synonyme":["BBQ-Sauce"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"","quelle_kochenohne":null},{"id":"chips","name":"Chips","synonyme":["Kartoffelchips","Paprikachips","Chips aus der Tüte"],"kategorie":"Sonstiges","stufe":2,"merkmale":[],"hinweis":"Geschmacksverstärker und Sonnenblumenöl, ungewürzte Sorten eher besser.","quelle_kochenohne":"nicht geeignet"},{"id":"fertiggerichte","name":"Fertiggerichte","synonyme":["Fertigmenü","Convenience","Tiefkühlpizza"],"kategorie":"Sonstiges","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Je nach Zutaten, oft lange gelagert und gewürzt.","quelle_kochenohne":null},{"id":"fischoelkapseln","name":"Fischölkapseln","synonyme":["Omega-3-Kapseln","Fischöl"],"kategorie":"Sonstiges","stufe":0,"merkmale":[],"hinweis":"Supplement, keine ärztliche Empfehlung ersetzt.","quelle_kochenohne":"geeignet"},{"id":"fleischbruehe-lange-gekocht","name":"Fleischbrühe lange gekocht","synonyme":["Knochenbrühe","Bone Broth","Fond"],"kategorie":"Sonstiges","stufe":2,"merkmale":["histaminreich","verderblich-frische-wichtig"],"hinweis":"Lange Kochzeit und Lagerung erhöhen Histamin.","quelle_kochenohne":null},{"id":"gelee-royale","name":"Gelee Royale","synonyme":[],"kategorie":"Sonstiges","stufe":null,"merkmale":[],"hinweis":"Keine gesicherten Daten.","quelle_kochenohne":null},{"id":"gemuesebruehe-selbst-gekocht","name":"Gemüsebrühe selbst gekocht","synonyme":["Gemüsefond selbst"],"kategorie":"Sonstiges","stufe":0,"merkmale":["verderblich-frische-wichtig"],"hinweis":"Frisch gekocht gut, nicht lange aufbewahren.","quelle_kochenohne":null},{"id":"kakaonibs","name":"Kakaonibs","synonyme":[],"kategorie":"Sonstiges","stufe":3,"merkmale":["liberator","andere-amine"],"hinweis":"","quelle_kochenohne":null},{"id":"ketchup","name":"Ketchup","synonyme":["Tomatenketchup"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"Tomatenkonzentrat und Essig.","quelle_kochenohne":"nicht geeignet"},{"id":"naehrhefe","name":"Nährhefe","synonyme":["Hefeflocken Würze"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"pesto","name":"Pesto","synonyme":["Pesto Genovese"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Parmesan und Pinienkerne.","quelle_kochenohne":null},{"id":"pommes-frites","name":"Pommes frites","synonyme":["Pommes","Fritten"],"kategorie":"Sonstiges","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"proteinpulver","name":"Proteinpulver","synonyme":["Whey","Proteinshake"],"kategorie":"Sonstiges","stufe":1,"merkmale":[],"hinweis":"Aromen und Kakao beachten.","quelle_kochenohne":null},{"id":"quorn","name":"Quorn","synonyme":["Mykoprotein"],"kategorie":"Sonstiges","stufe":null,"merkmale":[],"hinweis":"Keine gesicherten Daten, individuell testen.","quelle_kochenohne":null},{"id":"roesti","name":"Rösti","synonyme":[],"kategorie":"Sonstiges","stufe":0,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"salatsauce-selbst","name":"Salatsauce selbst","synonyme":["Vinaigrette Apfelessig"],"kategorie":"Sonstiges","stufe":1,"merkmale":[],"hinweis":"Mit Apfelessig oder Zitrone und Öl meist gut.","quelle_kochenohne":null},{"id":"salzstangen","name":"Salzstangen","synonyme":["Salzbrezeli"],"kategorie":"Sonstiges","stufe":1,"merkmale":[],"hinweis":"kochenohne: nicht geeignet; SIGHI: 1, Dinkel-Variante bei kochenohne geeignet.","quelle_kochenohne":"nicht geeignet"},{"id":"seitan","name":"Seitan","synonyme":["Weizengluten"],"kategorie":"Sonstiges","stufe":1,"merkmale":[],"hinweis":"","quelle_kochenohne":null},{"id":"senfsauce","name":"Senfsauce","synonyme":["Salatsauce mit Senf","French Dressing"],"kategorie":"Sonstiges","stufe":2,"merkmale":["liberator"],"hinweis":"Essig und Senf.","quelle_kochenohne":null},{"id":"teriyakisauce","name":"Teriyakisauce","synonyme":["Teriyaki"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Sojasauce-Basis.","quelle_kochenohne":null},{"id":"tomatensauce","name":"Tomatensauce","synonyme":["Tomatensugo","Pastasauce","Sugo"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","liberator"],"hinweis":"","quelle_kochenohne":"nicht geeignet"},{"id":"verjus","name":"Verjus","synonyme":["Agrest","Saft unreifer Trauben"],"kategorie":"Sonstiges","stufe":0,"merkmale":[],"hinweis":"Gilt als Alternative zu Zitronensaft.","quelle_kochenohne":"geeignet"},{"id":"worcestershiresauce","name":"Worcestershiresauce","synonyme":["Worcester Sauce"],"kategorie":"Sonstiges","stufe":3,"merkmale":["histaminreich","andere-amine"],"hinweis":"Sardellen, fermentiert.","quelle_kochenohne":null},{"id":"aelplermagronen","name":"Älplermagronen","synonyme":[],"kategorie":"Sonstiges","stufe":2,"merkmale":["histaminreich","andere-amine"],"hinweis":"Gereifter Käse.","quelle_kochenohne":null}]</script>
+<script type="application/json" id="lm-meta">{"appVersion":"1.0.0","quelle":"data","anzahl":655,"datenStand":"2024-08-29","buildDatum":"2026-12-07","disclaimer":[{"typ":"p","text":"Diese Liste ist eine Orientierungshilfe bei Verdacht auf Histaminintoleranz, keine Diagnose und kein Ersatz für ärztliche Abklärung. Histamingehalte schwanken stark mit Frische, Reife und Verarbeitung, und die Verträglichkeit ist individuell sehr verschieden. Massgebend ist, was du selbst verträgst, abgeklärt und begleitet durch deine Ärztin oder deinen Arzt."}],"notfall":"Notfall. Atemnot, Schwellung von Lippen, Zunge oder Rachen, Kreislaufsymptome: sofort ärztliche Hilfe (Notruf 144), keine Liste konsultieren."}</script>
+
+<div id="testbanner" class="testbanner" role="status" hidden>
+  <strong>Testdaten.</strong> Diese Version enthält nicht die echte Lebensmittelliste, nur Testdaten ohne fachliche Bedeutung.
+</div>
+
+<!-- Ansicht: Suche -->
+<section id="v-suche" class="ansicht" aria-labelledby="t-suche">
+  <header class="kopf">
+    <h1 id="t-suche">Histamin-Check</h1>
+    <div class="suchfeld" role="search">
+      <svg class="lupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+      <label for="suche" class="sr">Lebensmittel suchen</label>
+      <input id="suche" type="search" inputmode="search" enterkeyhint="search" placeholder="Lebensmittel suchen"
+             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button id="suche-leeren" class="leeren" type="button" aria-label="Suche leeren" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="hauptbereich">
+    <p id="suche-status" class="sr" aria-live="polite"></p>
+    <div id="suche-start" class="hinweistext"></div>
+    <div id="treffer"></div>
+  </main>
+</section>
+
+<!-- Ansicht: Verzeichnis -->
+<section id="v-liste" class="ansicht" aria-labelledby="t-liste" hidden>
+  <header class="kopf" id="kopf-liste">
+    <h1 id="t-liste">Verzeichnis</h1>
+    <div class="chips" id="chips" role="group" aria-label="Nach Stufe filtern"></div>
+    <p class="zaehler" id="liste-zaehler" aria-live="polite"></p>
+  </header>
+  <main class="hauptbereich" id="liste"></main>
+</section>
+
+<!-- Ansicht: Fotos -->
+<section id="v-fotos" class="ansicht" aria-labelledby="t-fotos" hidden>
+  <header class="kopf"><h1 id="t-fotos">Meine Fotos</h1></header>
+  <main class="hauptbereich">
+    <div class="knopfreihe">
+      <label class="knopf primaer" for="foto-kamera">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        Foto aufnehmen
+      </label>
+      <label class="knopf" for="foto-wahl">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l5-5 4 4 3-3 5 5"/></svg>
+        Aus Fotos wählen
+      </label>
+    </div>
+    <input id="foto-kamera" class="sr" type="file" accept="image/*" capture="environment">
+    <input id="foto-wahl" class="sr" type="file" accept="image/*">
+    <div id="fotos-erinnerung"></div>
+    <p id="fotos-leer" class="hinweistext" hidden>Noch keine Fotos. Fotos bleiben nur auf diesem Gerät.</p>
+    <div id="fotos" class="raster"></div>
+  </main>
+</section>
+
+<!-- Ansicht: Info -->
+<section id="v-info" class="ansicht" aria-labelledby="t-info" hidden>
+  <header class="kopf"><h1 id="t-info">Info</h1></header>
+  <main class="hauptbereich info" id="info"></main>
+</section>
+
+<nav class="tabs" aria-label="Bereiche">
+  <button type="button" data-ansicht="suche" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>Suche</button>
+  <button type="button" data-ansicht="liste">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/></svg>Verzeichnis</button>
+  <button type="button" data-ansicht="fotos">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Fotos</button>
+  <button type="button" data-ansicht="info">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>Info</button>
+</nav>
+
+<div id="overlay" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-titel">
+    <div class="griff" aria-hidden="true"></div>
+    <div class="sheetkopf">
+      <h2 id="sheet-titel"></h2>
+      <button type="button" class="knopf" id="sheet-zu">Schliessen</button>
+    </div>
+    <div id="sheet-inhalt"></div>
+  </div>
+</div>
+
+<input id="import-datei" class="sr" type="file" accept="application/json,.json">
+
+<script>
+(function () {
+'use strict';
+
+/* =====================================================================
+ * 1  Konstanten und Anzeige-Texte
+ *    Die Stufen-Texte und Merkmal-Bezeichnungen sind reine Anzeige der
+ *    Schema-Werte (Vorgabe JamesX/NoraX), keine eigene Bewertung.
+ * ===================================================================== */
+var DB_NAME = 'histamin-check';
+var DB_VERSION = 1;              // IndexedDB-Schema der EIGENEN Daten
+var EXPORT_FORMAT = 'histamin-check-export';
+var EXPORT_VERSION = 1;
+var LS_LETZTER_EXPORT = 'histamin-check.letzterExport';
+
+var SYM = {
+  s0: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  s1: '<path d="M6 12h12"/>',
+  s2: '<path d="M12 5.5v8.5M12 18v.5"/>',
+  s3: '<path d="M7 7l10 10M17 7L7 17"/>',
+  sx: '<path d="M9 9.2a3 3 0 1 1 4.3 2.7c-.8.4-1.3 1-1.3 1.9v.6M12 18v.5"/>'
+};
+var STUFEN = {
+  s0: { wert: 0,    text: 'geht gut' },
+  s1: { wert: 1,    text: 'in Massen' },
+  s2: { wert: 2,    text: 'eher meiden' },
+  s3: { wert: 3,    text: 'meiden' },
+  sx: { wert: null, text: 'unklar' }
+};
+var STUFEN_REIHE = ['s0', 's1', 's2', 's3', 'sx'];
+var MERKMALE = {
+  'histaminreich': 'histaminreich',
+  'liberator': 'Liberator',
+  'dao-blocker': 'DAO-Blocker',
+  'andere-amine': 'andere Amine',
+  'verderblich-frische-wichtig': 'verderblich, Frische wichtig'
+};
+var EIGENE_KATEGORIE = 'Eigene Einträge';
+var MAX_TREFFER = 40;
+
+function stufeKey(s) {
+  return (s === 0 || s === 1 || s === 2 || s === 3) ? 's' + s : 'sx';
+}
+function istGueltigeStufe(s) { return s === null || s === 0 || s === 1 || s === 2 || s === 3; }
+
+/* =====================================================================
+ * 2  Hilfsfunktionen (DOM, Text)
+ * ===================================================================== */
+function $(id) { return document.getElementById(id); }
+function h(tag, attrs) {
+  var el = document.createElement(tag);
+  if (attrs) Object.keys(attrs).forEach(function (k) {
+    var v = attrs[k];
+    if (v === null || v === undefined || v === false) return;
+    if (k === 'text') el.textContent = v;
+    else if (k === 'class') el.className = v;
+    else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  });
+  for (var i = 2; i < arguments.length; i++) {
+    var c = arguments[i];
+    if (c === null || c === undefined || c === false) continue;
+    if (Array.isArray(c)) c.forEach(function (x) { if (x) el.appendChild(typeof x === 'string' ? document.createTextNode(x) : x); });
+    else el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return el;
+}
+function leeren(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+function svgSym(key) {
+  var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '3');
+  s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = SYM[key];   // nur interne Konstanten, keine Nutzerdaten
+  return s;
+}
+/* Ampel: Farbe PLUS Symbol PLUS Klartext, damit ohne Farbe verständlich. */
+function ampel(stufe, groesse) {
+  var k = stufeKey(stufe);
+  return h('div', { class: 'ampel ' + k + (groesse ? ' ' + groesse : ''), role: 'img',
+                    'aria-label': 'Einstufung: ' + STUFEN[k].text },
+    h('span', { class: 'sym' }, svgSym(k)),
+    h('span', { class: 'txt', 'aria-hidden': 'true', text: STUFEN[k].text }));
+}
+function datumText(iso) {
+  try {
+    return new Date(iso).toLocaleString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch (e) { return iso; }
+}
+function neueId(prefix) {
+  var u = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+    : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  return prefix + '-' + u;
+}
+var toastTimer = null;
+function toast(text, knopfText, knopfAktion) {
+  var alt = document.querySelector('.toast'); if (alt) alt.remove();
+  var t = h('div', { class: 'toast', role: 'status' }, text);
+  if (knopfText) t.appendChild(h('button', { type: 'button', onclick: function () { t.remove(); knopfAktion(); } }, knopfText));
+  document.body.appendChild(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.remove(); }, knopfText ? 10000 : 3500);
+}
+
+/* =====================================================================
+ * 3  Normalisierung und tolerante Suche
+ *    - Gross/Klein egal, Umlaute egal (ä = a = ae), ß = ss
+ *    - Satz- und Sonderzeichen werden zu Leerzeichen
+ *    - Leerzeichen-tolerant («E 330» = «E330» = «e330»)
+ *    - kleine Tippfehler (1 Fehler ab 3 Zeichen, 2 Fehler ab 6 Zeichen)
+ * ===================================================================== */
+function norm(s) {
+  return String(s == null ? '' : s).toLowerCase()
+    .replace(/ß/g, 'ss')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/* Damerau-Levenshtein (eingeschränkte Variante), mit Abbruch über max. */
+function distanz(a, b, max) {
+  var la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > max) return max + 1;
+  var vv = [], v = [], c = [], i, j;
+  for (j = 0; j <= lb; j++) v[j] = j;
+  for (i = 1; i <= la; i++) {
+    c = [i]; var zeileMin = i;
+    for (j = 1; j <= lb; j++) {
+      var kost = a[i - 1] === b[j - 1] ? 0 : 1;
+      var w = Math.min(v[j] + 1, c[j - 1] + 1, v[j - 1] + kost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) w = Math.min(w, vv[j - 2] + 1);
+      c[j] = w; if (w < zeileMin) zeileMin = w;
+    }
+    if (zeileMin > max) return max + 1;
+    vv = v; v = c;
+  }
+  return v[lb];
+}
+function term(roh, istName) {
+  var t = norm(roh);
+  return { roh: roh, t: t, k: t.replace(/ /g, ''), w: t ? t.split(' ') : [], name: istName };
+}
+/* Treffer-Güte eines einzelnen Suchworts gegen einen Begriff (0 = kein Treffer). */
+function wortGuete(q, tm) {
+  var t = tm.t, i, w;
+  if (!t) return 0;
+  if (t === q) return 1000;
+  if (t.indexOf(q) === 0) return 900;
+  for (i = 0; i < tm.w.length; i++) if (tm.w[i].indexOf(q) === 0) return 800;
+  if (q.length >= 2 && t.indexOf(q) >= 0) return 600;
+  // Tippfehler-Toleranz nur für Wörter ohne Ziffern (E-Nummern exakt).
+  if (q.length >= 3 && !/[0-9]/.test(q)) {
+    var max = q.length >= 6 ? 2 : 1, best = 0, d;
+    for (i = 0; i < tm.w.length; i++) {
+      w = tm.w[i];
+      d = distanz(q, w, max);                                   // ganzes Wort
+      if (d <= max) best = Math.max(best, 400 - d * 100);
+      if (w.length > q.length) {
+        d = distanz(q, w.slice(0, q.length), max);              // Wortanfang
+        if (d <= max) best = Math.max(best, 380 - d * 100);
+        if (q.length >= 4 && best < 280) {
+          for (var p = 1; p + q.length <= w.length; p++) {      // Wortteil
+            d = distanz(q, w.substr(p, q.length), 1);
+            if (d <= 1) { best = Math.max(best, 300 - d * 100); break; }
+          }
+        }
+      }
+    }
+    return best;
+  }
+  return 0;
+}
+/* Leerzeichen-freier Vergleich, deckt «E 330» / «E330» / «e330» ab. */
+function kompaktGuete(qk, tm) {
+  if (qk.length < 2 || !tm.k) return 0;
+  if (tm.k === qk) return 1000;
+  if (tm.k.indexOf(qk) === 0) return 880;
+  if (qk.length >= 3 && tm.k.indexOf(qk) >= 0) return 580;
+  return 0;
+}
+function suchen(roh) {
+  var q = norm(roh);
+  if (!q) return [];
+  var qw = q.split(' '), qk = q.replace(/ /g, '');
+  var aus = [];
+  S.index.forEach(function (eintrag) {
+    var best = 0, via = null;
+    eintrag.terme.forEach(function (tm) {
+      var g = Math.max(kompaktGuete(qk, tm), qw.length === 1 ? wortGuete(q, tm) : (tm.t.indexOf(q) >= 0 ? (tm.t.indexOf(q) === 0 ? 900 : 700) : 0));
+      if (g > 0 && tm.name) g += 50;
+      if (g > best) { best = g; via = tm; }
+    });
+    if (best === 0 && qw.length > 1) {
+      // Mehrere Suchwörter verteilt über Name und Synonyme: jedes muss passen.
+      var minG = Infinity;
+      for (var i = 0; i < qw.length; i++) {
+        var gw = 0;
+        eintrag.terme.forEach(function (tm) { gw = Math.max(gw, wortGuete(qw[i], tm)); });
+        if (gw === 0) { minG = 0; break; }
+        if (gw < minG) minG = gw;
+      }
+      if (minG > 0) { best = minG - 100; via = eintrag.terme[0]; }
+    }
+    if (best > 0) aus.push({ lm: eintrag.lm, guete: best, via: via });
+  });
+  aus.sort(function (a, b) {
+    return (b.guete - a.guete) || (a.lm.name.length - b.lm.name.length) || a.lm.name.localeCompare(b.lm.name, 'de-CH');
+  });
+  return aus;
+}
+
+/* =====================================================================
+ * 4  Daten: eingebettete Liste (nur lesen) und eigene Daten (IndexedDB)
+ * ===================================================================== */
+var S = { liste: [], meta: {}, eigene: [], fotos: [], index: [], filter: {}, entwurf: null };
+
+function ladeEingebettet() {
+  S.liste = JSON.parse($('lm-daten').textContent);
+  S.meta = JSON.parse($('lm-meta').textContent);
+  if (!Array.isArray(S.liste)) throw new Error('Lebensmittelliste ist kein Array.');
+}
+function eigenAlsLm(r) {
+  return { id: r.id, name: r.name, synonyme: [], kategorie: EIGENE_KATEGORIE, stufe: r.stufe,
+           merkmale: [], hinweis: r.notiz || '', quelle_kochenohne: null, _eigen: true, _rec: r };
+}
+function baueIndex() {
+  var alle = S.liste.concat(S.eigene.map(eigenAlsLm));
+  S.index = alle.map(function (lm) {
+    var terme = [term(lm.name, true)];
+    (lm.synonyme || []).forEach(function (s) { terme.push(term(s, false)); });
+    return { lm: lm, terme: terme };
+  });
+}
+function findeLm(quelle, id) {
+  if (quelle === 'eigen') {
+    for (var i = 0; i < S.eigene.length; i++) if (S.eigene[i].id === id) return eigenAlsLm(S.eigene[i]);
+    return null;
+  }
+  for (var j = 0; j < S.liste.length; j++) if (S.liste[j].id === id) return S.liste[j];
+  return null;
+}
+
+var dbPromise = null;
+function db() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise(function (ok, fehler) {
+    var req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = function (ev) {
+      var d = req.result;
+      // Migrationspfad: pro neuer DB_VERSION hier einen Block ergänzen,
+      // bestehende Stores nie löschen.
+      if (ev.oldVersion < 1) {
+        d.createObjectStore('eigene', { keyPath: 'id' });
+        d.createObjectStore('fotos', { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = function () { ok(req.result); };
+    req.onerror = function () { fehler(req.error); };
+    req.onblocked = function () { fehler(new Error('Datenbank blockiert. Bitte App neu starten.')); };
+  });
+  return dbPromise;
+}
+function tx(store, modus, fn) {
+  return db().then(function (d) {
+    return new Promise(function (ok, fehler) {
+      var t = d.transaction(store, modus), st = t.objectStore(store), ergebnis;
+      var r = fn(st);
+      if (r) r.onsuccess = function () { ergebnis = r.result; };
+      t.oncomplete = function () { ok(ergebnis); };
+      t.onerror = function () { fehler(t.error); };
+      t.onabort = function () { fehler(t.error || new Error('Abgebrochen')); };
+    });
+  });
+}
+function alleLesen(store) { return tx(store, 'readonly', function (st) { return st.getAll(); }); }
+function speichern(store, rec) { return tx(store, 'readwrite', function (st) { return st.put(rec); }); }
+function loeschen(store, id) { return tx(store, 'readwrite', function (st) { return st.delete(id); }); }
+
+function ladeEigene() {
+  return Promise.all([alleLesen('eigene'), alleLesen('fotos')]).then(function (r) {
+    S.eigene = r[0] || []; S.fotos = r[1] || [];
+    S.fotos.sort(function (a, b) { return b.erstellt < a.erstellt ? -1 : 1; });
+  });
+}
+function persistenzAnfragen() {
+  if (navigator.storage && navigator.storage.persist) {
+    return navigator.storage.persisted().then(function (schon) {
+      return schon || navigator.storage.persist();
+    }).catch(function () { return false; });
+  }
+  return Promise.resolve(false);
+}
+
+/* =====================================================================
+ * 5  Darstellung eines Lebensmittels
+ * ===================================================================== */
+function merkmalBadges(lm) {
+  var m = Array.isArray(lm.merkmale) ? lm.merkmale : [];
+  var badges = m.map(function (x) { return h('span', { class: 'badge', text: MERKMALE[x] || x }); });
+  if (lm._eigen) badges.unshift(h('span', { class: 'badge eigen', text: 'eigener Eintrag' }));
+  return badges.length ? h('div', { class: 'badges', 'aria-label': 'Merkmale' }, badges) : null;
+}
+function quelleZeile(lm) {
+  var q = lm.quelle_kochenohne;
+  if (q === null || q === undefined || q === '') return null;
+  return h('div', { class: 'quelle', text: 'kochenohne.de: ' + q });
+}
+function details(lm, via) {
+  var teile = [];
+  teile.push(ampel(lm.stufe, 'gross'));
+  teile.push(merkmalBadges(lm));
+  if (lm.hinweis) teile.push(h('p', { class: 'hinweis', text: lm.hinweis }));
+  teile.push(quelleZeile(lm));
+  var syn = (lm.synonyme || []).filter(function (s) { return !via || s !== via.roh; });
+  if (syn.length) teile.push(h('div', { class: 'zusatz', text: 'Auch: ' + syn.join(', ') }));
+  if (lm._eigen) {
+    teile.push(h('div', { class: 'aktionen' },
+      h('button', { type: 'button', class: 'knopf', onclick: function () { eintragFormular(lm._rec); } }, 'Bearbeiten'),
+      h('button', { type: 'button', class: 'knopf gefahr', onclick: function () { eintragLoeschen(lm._rec); } }, 'Löschen')));
+  }
+  return teile;
+}
+function karte(lm, via) {
+  return h('article', { class: 'karte' },
+    h('h3', { text: lm.name }),
+    h('div', { class: 'meta', text: lm.kategorie || '' }),
+    (via && !via.name) ? h('div', { class: 'via', text: 'gefunden über «' + via.roh + '»' }) : null,
+    details(lm, via));
+}
+
+/* =====================================================================
+ * 6  Ansicht Suche
+ * ===================================================================== */
+function renderSuche() {
+  var q = $('suche').value;
+  $('suche-leeren').hidden = !q;
+  var ziel = $('treffer'); leeren(ziel);
+  var start = $('suche-start');
+  if (!norm(q)) {
+    start.hidden = false;
+    start.textContent = S.liste.length + ' Lebensmittel in der Liste' +
+      (S.eigene.length ? ', ' + S.eigene.length + ' eigene Einträge' : '') +
+      '. Schon ein bis zwei Buchstaben genügen.';
+    $('suche-status').textContent = '';
+    return;
+  }
+  start.hidden = true;
+  var tr = suchen(q);
+  $('suche-status').textContent = tr.length ? tr.length + ' Treffer' : 'Kein Treffer';
+  if (!tr.length) {
+    ziel.appendChild(h('div', { class: 'karte' },
+      h('h3', { text: 'Nichts gefunden' }),
+      h('p', { class: 'hinweis', text: 'Zu «' + q.trim() + '» gibt es keinen Eintrag in der Liste. Du kannst es als eigenen Eintrag mit selbst gewählter Stufe speichern. Er bleibt nur auf diesem Gerät und ist als eigener Eintrag markiert.' }),
+      h('div', { class: 'aktionen' },
+        h('button', { type: 'button', class: 'knopf primaer breit', onclick: function () { eintragFormular(null, q.trim()); } }, 'Als eigenen Eintrag speichern'))));
+    return;
+  }
+  tr.slice(0, MAX_TREFFER).forEach(function (t) { ziel.appendChild(karte(t.lm, t.via)); });
+  if (tr.length > MAX_TREFFER) {
+    ziel.appendChild(h('p', { class: 'hinweistext', text: 'Weitere ' + (tr.length - MAX_TREFFER) + ' Treffer. Suche genauer eingeben.' }));
+  }
+}
+
+/* =====================================================================
+ * 7  Ansicht Verzeichnis
+ * ===================================================================== */
+function renderChips() {
+  var box = $('chips'); leeren(box);
+  var keinFilter = !Object.keys(S.filter).length;
+  box.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': keinFilter ? 'true' : 'false',
+    onclick: function () { S.filter = {}; renderListe(); } }, 'Alle'));
+  STUFEN_REIHE.forEach(function (k) {
+    box.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': S.filter[k] ? 'true' : 'false',
+      onclick: function () { if (S.filter[k]) delete S.filter[k]; else S.filter[k] = true; renderListe(); } },
+      h('span', { class: 'punkt', style: 'background:var(--' + k + ')', 'aria-hidden': 'true' }),
+      STUFEN[k].text));
+  });
+}
+function renderListe() {
+  renderChips();
+  var ziel = $('liste'); leeren(ziel);
+  var alle = S.index.map(function (e) { return e.lm; });
+  var aktiv = Object.keys(S.filter);
+  var gefiltert = aktiv.length ? alle.filter(function (lm) { return S.filter[stufeKey(lm.stufe)]; }) : alle;
+  $('liste-zaehler').textContent = gefiltert.length + ' von ' + alle.length + ' Einträgen';
+  var gruppen = {};
+  gefiltert.forEach(function (lm) {
+    var k = lm.kategorie || 'Ohne Kategorie';
+    (gruppen[k] = gruppen[k] || []).push(lm);
+  });
+  var namen = Object.keys(gruppen).sort(function (a, b) {
+    if (a === EIGENE_KATEGORIE) return 1; if (b === EIGENE_KATEGORIE) return -1;
+    return a.localeCompare(b, 'de-CH');
+  });
+  if (!namen.length) ziel.appendChild(h('p', { class: 'hinweistext', text: 'Keine Einträge mit diesem Filter.' }));
+  namen.forEach(function (n) {
+    var g = gruppen[n].sort(function (a, b) { return a.name.localeCompare(b.name, 'de-CH'); });
+    ziel.appendChild(h('section', { class: 'gruppe' },
+      h('h2', { text: n + ' (' + g.length + ')' }),
+      g.map(function (lm) {
+        var d = h('details', { class: 'zeile' },
+          h('summary', null, ampel(lm.stufe, 'klein'), h('span', { class: 'name', text: lm.name })));
+        // Inhalt erst beim Aufklappen erzeugen (schneller bei langen Listen)
+        d.addEventListener('toggle', function () {
+          if (d.open && !d.querySelector('.innen')) d.appendChild(h('div', { class: 'innen' }, details(lm, null)));
+        });
+        return d;
+      })));
+  });
+  kopfHoeheSetzen();
+}
+function kopfHoeheSetzen() {
+  var k = $('kopf-liste');
+  if (k && k.offsetHeight) document.documentElement.style.setProperty('--kopf-h', k.offsetHeight + 'px');
+}
+
+/* =====================================================================
+ * 8  Eigene Einträge (Formular, Speichern, Löschen)
+ * ===================================================================== */
+function oeffneSheet(titel, inhalt) {
+  $('sheet-titel').textContent = titel;
+  var box = $('sheet-inhalt'); leeren(box);
+  (Array.isArray(inhalt) ? inhalt : [inhalt]).forEach(function (x) { if (x) box.appendChild(x); });
+  $('overlay').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function schliesseSheet() {
+  $('overlay').hidden = true;
+  document.body.style.overflow = '';
+  S.nachSheet = null;
+}
+function stufenWahl(aktuell, onWahl) {
+  var box = h('div', { class: 'stufenwahl', role: 'radiogroup', 'aria-label': 'Stufe wählen' });
+  var wahl = aktuell;
+  function zeichnen() {
+    leeren(box);
+    STUFEN_REIHE.forEach(function (k) {
+      var gewaehlt = wahl !== undefined && stufeKey(wahl) === k;
+      var b = h('button', { type: 'button', role: 'radio', 'aria-checked': gewaehlt ? 'true' : 'false',
+        class: 'ampel gross ' + k, onclick: function () { wahl = STUFEN[k].wert; onWahl(wahl); zeichnen(); } },
+        h('span', { class: 'sym' }, svgSym(k)), h('span', { text: STUFEN[k].text }));
+      box.appendChild(b);
+    });
+  }
+  zeichnen();
+  return box;
+}
+function eintragFormular(rec, vorschlagName, nachSpeichern) {
+  var neu = !rec;
+  var stufe = neu ? undefined : rec.stufe;
+  var name = h('input', { type: 'text', id: 'e-name', value: neu ? (vorschlagName || '') : rec.name, autocomplete: 'off', maxlength: '120' });
+  var notiz = h('textarea', { id: 'e-notiz', maxlength: '1000' });
+  notiz.value = neu ? '' : (rec.notiz || '');
+  var speichernKnopf = h('button', { type: 'button', class: 'knopf primaer breit', disabled: neu ? true : null }, 'Speichern');
+  function pruefen() { speichernKnopf.disabled = !(name.value.trim() && stufe !== undefined); }
+  name.addEventListener('input', pruefen);
+  speichernKnopf.addEventListener('click', function () {
+    var jetzt = new Date().toISOString();
+    var r = neu ? { id: neueId('eigen'), erstellt: jetzt } : Object.assign({}, rec);
+    r.name = name.value.trim(); r.stufe = stufe; r.notiz = notiz.value.trim(); r.geaendert = jetzt;
+    speichern('eigene', r).then(function () {
+      persistenzAnfragen();
+      return ladeEigene();
+    }).then(function () {
+      baueIndex(); allesNeuZeichnen();
+      var danach = nachSpeichern; schliesseSheet();
+      toast(neu ? 'Eigener Eintrag gespeichert.' : 'Eintrag geändert.');
+      if (danach) danach(r);
+    }).catch(function (e) { alert('Speichern fehlgeschlagen: ' + e.message); });
+  });
+  oeffneSheet(neu ? 'Eigener Eintrag' : 'Eintrag bearbeiten', [
+    h('p', { class: 'meta', text: 'Eigene Einträge stehen nicht in der Liste. Die Stufe wählst du selbst. Alles bleibt auf diesem Gerät.' }),
+    h('label', { class: 'feld', for: 'e-name' }, 'Name'), name,
+    h('div', { class: 'feld', style: 'font-weight:600;margin:14px 0 6px' }, 'Stufe'),
+    stufenWahl(stufe, function (w) { stufe = w; pruefen(); }),
+    h('label', { class: 'feld', for: 'e-notiz' }, 'Notiz (optional)'), notiz,
+    h('div', { style: 'margin-top:16px' }, speichernKnopf)
+  ]);
+  if (neu && !name.value) setTimeout(function () { name.focus(); }, 50);
+}
+function eintragLoeschen(rec) {
+  var mitFoto = S.fotos.filter(function (f) { return f.lmQuelle === 'eigen' && f.lmId === rec.id; }).length;
+  var frage = 'Eigenen Eintrag «' + rec.name + '» löschen?' +
+    (mitFoto ? '\n\n' + mitFoto + ' Foto(s) dazu bleiben erhalten (mit Name und Stufe zum Zeitpunkt der Aufnahme).' : '');
+  if (!confirm(frage)) return;
+  loeschen('eigene', rec.id).then(ladeEigene).then(function () {
+    baueIndex(); schliesseSheet(); allesNeuZeichnen(); toast('Eintrag gelöscht.');
+  });
+}
+
+/* =====================================================================
+ * 9  Fotos: aufnehmen, verkleinern, zuordnen, anzeigen, löschen
+ * ===================================================================== */
+var BILD_MAX = 1024, BILD_QUALI = 0.82, VORSCHAU_MAX = 360, VORSCHAU_QUALI = 0.72;
+
+function bildLaden(datei) {
+  return new Promise(function (ok, fehler) {
+    var url = URL.createObjectURL(datei);
+    var img = new Image();
+    img.onload = function () { ok({ img: img, url: url }); };
+    img.onerror = function () { URL.revokeObjectURL(url); fehler(new Error('Bild konnte nicht gelesen werden.')); };
+    img.src = url;
+  });
+}
+function verkleinern(img, max, quali) {
+  var w = img.naturalWidth, hh = img.naturalHeight;
+  var f = Math.min(1, max / Math.max(w, hh));
+  var cw = Math.max(1, Math.round(w * f)), ch = Math.max(1, Math.round(hh * f));
+  var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  var ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(img, 0, 0, cw, ch);
+  var d = c.toDataURL('image/jpeg', quali);
+  c.width = c.height = 0; // Speicher auf iOS freigeben
+  return { dataUrl: d, breite: cw, hoehe: ch };
+}
+function fotoGewaehlt(ev) {
+  var input = ev.target, datei = input.files && input.files[0];
+  input.value = '';
+  if (!datei) return;
+  toast('Foto wird verkleinert ...');
+  bildLaden(datei).then(function (r) {
+    var gross = verkleinern(r.img, BILD_MAX, BILD_QUALI);
+    var klein = verkleinern(r.img, VORSCHAU_MAX, VORSCHAU_QUALI);
+    URL.revokeObjectURL(r.url);
+    S.entwurf = { bild: gross, vorschau: klein, auswahl: null, suche: '' };
+    fotoZuordnen();
+  }).catch(function (e) { alert(e.message); });
+}
+function fotoZuordnen() {
+  var e = S.entwurf; if (!e) return;
+  var suche = h('input', { type: 'search', id: 'f-suche', placeholder: 'Lebensmittel suchen', autocomplete: 'off',
+    autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+  suche.value = e.suche;
+  var liste = h('div', { class: 'auswahlliste', 'aria-live': 'polite' });
+  var gewaehltBox = h('div');
+  var speichernKnopf = h('button', { type: 'button', class: 'knopf primaer breit' }, 'Foto speichern');
+  function zeichneAuswahl() {
+    leeren(gewaehltBox);
+    speichernKnopf.disabled = !e.auswahl;
+    if (e.auswahl) {
+      gewaehltBox.appendChild(h('div', { class: 'ausgewaehlt' },
+        h('div', { class: 'meta', text: 'Ausgewählt' }),
+        h('h3', { text: e.auswahl.name }),
+        ampel(e.auswahl.stufe, 'gross'),
+        e.auswahl._eigen ? h('div', { class: 'badges' }, h('span', { class: 'badge eigen', text: 'eigener Eintrag' })) : null));
+    }
+  }
+  function zeichneTreffer() {
+    e.suche = suche.value;
+    leeren(liste);
+    if (!norm(suche.value)) return;
+    var tr = suchen(suche.value).slice(0, 12);
+    tr.forEach(function (t) {
+      liste.appendChild(h('button', { type: 'button', onclick: function () { e.auswahl = t.lm; zeichneAuswahl(); leeren(liste); suche.value = ''; e.suche = ''; } },
+        ampel(t.lm.stufe, 'klein'), h('span', { class: 'n', text: t.lm.name })));
+    });
+    if (!tr.length) liste.appendChild(h('p', { class: 'meta', text: 'Kein Treffer. Lege unten einen eigenen Eintrag an.' }));
+  }
+  suche.addEventListener('input', zeichneTreffer);
+  speichernKnopf.addEventListener('click', function () {
+    if (!e.auswahl) return;
+    var jetzt = new Date().toISOString();
+    var rec = {
+      id: neueId('foto'), erstellt: jetzt, geaendert: jetzt,
+      lmQuelle: e.auswahl._eigen ? 'eigen' : 'liste', lmId: e.auswahl.id,
+      lmName: e.auswahl.name, lmStufe: e.auswahl.stufe,
+      bild: e.bild.dataUrl, breite: e.bild.breite, hoehe: e.bild.hoehe,
+      vorschau: e.vorschau.dataUrl
+    };
+    speichern('fotos', rec).then(function () { persistenzAnfragen(); return ladeEigene(); }).then(function () {
+      S.entwurf = null; schliesseSheet(); allesNeuZeichnen(); zeigeAnsicht('fotos'); toast('Foto gespeichert.');
+    }).catch(function (err) {
+      alert('Speichern fehlgeschlagen: ' + err.message + '\nMöglicherweise ist der Speicher voll.');
+    });
+  });
+  oeffneSheet('Foto zuordnen', [
+    h('img', { class: 'vorschau', src: e.vorschau.dataUrl, alt: 'Aufgenommenes Foto' }),
+    gewaehltBox,
+    h('label', { class: 'feld', for: 'f-suche' }, e.auswahl ? 'Anderes Lebensmittel wählen' : 'Welches Lebensmittel ist das?'),
+    suche, liste,
+    h('div', { class: 'aktionen' },
+      h('button', { type: 'button', class: 'knopf breit', onclick: function () {
+        eintragFormular(null, suche.value.trim(), function (r) { e.auswahl = eigenAlsLm(r); fotoZuordnen(); });
+      } }, 'Eigenen Eintrag anlegen')),
+    h('div', { style: 'margin-top:14px' }, speichernKnopf)
+  ]);
+  zeichneAuswahl(); zeichneTreffer();
+}
+/* Aktuelle Stufe: aus Liste bzw. eigenem Eintrag, sonst die beim Speichern festgehaltene. */
+function fotoLm(f) {
+  var lm = findeLm(f.lmQuelle, f.lmId);
+  return lm || { name: f.lmName, stufe: f.lmStufe, _eigen: f.lmQuelle === 'eigen', _weg: true };
+}
+function renderFotos() {
+  var ziel = $('fotos'); leeren(ziel);
+  $('fotos-leer').hidden = S.fotos.length > 0;
+  S.fotos.forEach(function (f) {
+    var lm = fotoLm(f);
+    ziel.appendChild(h('button', { type: 'button', class: 'fotokachel', onclick: function () { fotoDetail(f); } },
+      h('img', { src: f.vorschau || f.bild, alt: 'Foto ' + lm.name, loading: 'lazy' }),
+      h('div', { class: 'unter' },
+        h('div', { class: 'n', text: lm.name }),
+        ampel(lm.stufe, 'klein'),
+        h('div', { class: 'd', text: datumText(f.erstellt) }))));
+  });
+  renderErinnerung($('fotos-erinnerung'));
+}
+function fotoDetail(f) {
+  var lm = fotoLm(f);
+  oeffneSheet(lm.name, [
+    h('img', { class: 'vorschau', src: f.bild, alt: 'Foto ' + lm.name }),
+    ampel(lm.stufe, 'gross'),
+    lm._eigen ? h('div', { class: 'badges' }, h('span', { class: 'badge eigen', text: 'eigener Eintrag' })) : null,
+    h('p', { class: 'meta', text: 'Aufgenommen am ' + datumText(f.erstellt) }),
+    (lm._weg) ? h('p', { class: 'meta', text: 'Der Eintrag ist nicht mehr vorhanden. Angezeigt wird der Stand beim Speichern.' })
+      : (lm.stufe !== f.lmStufe ? h('p', { class: 'meta', text: 'Beim Speichern war die Einstufung: ' + STUFEN[stufeKey(f.lmStufe)].text + '.' }) : null),
+    h('div', { class: 'aktionen' },
+      h('button', { type: 'button', class: 'knopf gefahr breit', onclick: function () {
+        if (!confirm('Dieses Foto endgültig löschen?')) return;
+        loeschen('fotos', f.id).then(ladeEigene).then(function () { schliesseSheet(); allesNeuZeichnen(); toast('Foto gelöscht.'); });
+      } }, 'Foto löschen'))
+  ]);
+}
+
+/* =====================================================================
+ * 10  Export und Import (Sicherheitsnetz gegen Datenverlust)
+ * ===================================================================== */
+function exportObjekt() {
+  return {
+    format: EXPORT_FORMAT, formatVersion: EXPORT_VERSION,
+    app: 'Histamin-Check', appVersion: S.meta.appVersion || '',
+    exportiertAm: new Date().toISOString(),
+    anzahl: { eigeneEintraege: S.eigene.length, fotos: S.fotos.length },
+    eigeneEintraege: S.eigene, fotos: S.fotos
+  };
+}
+function letzterExport() { try { return localStorage.getItem(LS_LETZTER_EXPORT); } catch (e) { return null; } }
+function exportMerken() { try { localStorage.setItem(LS_LETZTER_EXPORT, new Date().toISOString()); } catch (e) {} allesNeuZeichnen(); }
+function ungesichert() {
+  var l = letzterExport() || '';
+  return S.eigene.filter(function (r) { return (r.geaendert || r.erstellt) > l; }).length +
+         S.fotos.filter(function (r) { return (r.geaendert || r.erstellt) > l; }).length;
+}
+function exportieren() {
+  if (!S.eigene.length && !S.fotos.length) { toast('Noch keine eigenen Daten zum Exportieren.'); return; }
+  var jetzt = new Date();
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  var name = 'histamin-check-backup-' + jetzt.getFullYear() + '-' + p(jetzt.getMonth() + 1) + '-' + p(jetzt.getDate()) +
+             '-' + p(jetzt.getHours()) + p(jetzt.getMinutes()) + '.json';
+  var text = JSON.stringify(exportObjekt());
+  var datei;
+  try { datei = new File([text], name, { type: 'application/json' }); } catch (e) { datei = null; }
+  if (datei && navigator.canShare && navigator.share && navigator.canShare({ files: [datei] })) {
+    navigator.share({ files: [datei], title: name }).then(exportMerken).catch(function (e) {
+      if (e && e.name === 'AbortError') toast('Export abgebrochen, nichts gesichert.');
+      else herunterladen(text, name);
+    });
+    return;
+  }
+  herunterladen(text, name);
+}
+function herunterladen(text, name) {
+  var url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  var a = h('a', { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  exportMerken();
+  toast('Export erstellt: ' + name);
+}
+function pruefeEigen(r) {
+  return r && typeof r.id === 'string' && r.id && typeof r.name === 'string' && r.name.trim() &&
+         istGueltigeStufe(r.stufe) && typeof r.erstellt === 'string';
+}
+function pruefeFoto(r) {
+  return r && typeof r.id === 'string' && r.id && typeof r.bild === 'string' && r.bild.indexOf('data:image/') === 0 &&
+         typeof r.lmName === 'string' && istGueltigeStufe(r.lmStufe) && typeof r.erstellt === 'string' &&
+         (r.lmQuelle === 'liste' || r.lmQuelle === 'eigen');
+}
+/* Zusammenführen, nie löschen: neue IDs werden ergänzt, bei gleicher ID gewinnt der neuere Stand. */
+function importieren(text) {
+  var d;
+  try { d = JSON.parse(text); } catch (e) { return Promise.reject(new Error('Die Datei ist kein gültiges JSON.')); }
+  if (!d || d.format !== EXPORT_FORMAT) return Promise.reject(new Error('Das ist keine Histamin-Check-Sicherung.'));
+  if (typeof d.formatVersion !== 'number' || d.formatVersion > EXPORT_VERSION)
+    return Promise.reject(new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte zuerst die App aktualisieren.'));
+  var bericht = { neu: 0, aktualisiert: 0, unveraendert: 0, ungueltig: 0 };
+  var bestand = {};
+  S.eigene.forEach(function (r) { bestand['e:' + r.id] = r; });
+  S.fotos.forEach(function (r) { bestand['f:' + r.id] = r; });
+  var schreiben = [];
+  function verarbeiten(liste, store, praefix, pruefe) {
+    (Array.isArray(liste) ? liste : []).forEach(function (r) {
+      if (!pruefe(r)) { bericht.ungueltig++; return; }
+      var alt = bestand[praefix + r.id];
+      if (!alt) { bericht.neu++; schreiben.push([store, r]); return; }
+      if ((r.geaendert || r.erstellt) > (alt.geaendert || alt.erstellt)) { bericht.aktualisiert++; schreiben.push([store, r]); }
+      else bericht.unveraendert++;
+    });
+  }
+  verarbeiten(d.eigeneEintraege, 'eigene', 'e:', pruefeEigen);
+  verarbeiten(d.fotos, 'fotos', 'f:', pruefeFoto);
+  return schreiben.reduce(function (p, s) { return p.then(function () { return speichern(s[0], s[1]); }); }, Promise.resolve())
+    .then(ladeEigene).then(function () { baueIndex(); allesNeuZeichnen(); persistenzAnfragen(); return bericht; });
+}
+function importDateiGewaehlt(ev) {
+  var datei = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!datei) return;
+  var leser = new FileReader();
+  leser.onload = function () {
+    importieren(String(leser.result)).then(function (b) {
+      alert('Import abgeschlossen.\n\nNeu: ' + b.neu + '\nAktualisiert: ' + b.aktualisiert +
+            '\nBereits vorhanden: ' + b.unveraendert + (b.ungueltig ? '\nUngültig, übersprungen: ' + b.ungueltig : '') +
+            '\n\nBestehende Daten wurden nicht gelöscht.');
+    }).catch(function (e) { alert('Import nicht möglich: ' + e.message); });
+  };
+  leser.onerror = function () { alert('Datei konnte nicht gelesen werden.'); };
+  leser.readAsText(datei);
+}
+function renderErinnerung(ziel) {
+  leeren(ziel);
+  var n = ungesichert();
+  if (!n) return;
+  ziel.appendChild(h('div', { class: 'erinnerung', role: 'status' },
+    h('div', { text: n + (n === 1 ? ' eigener Datensatz ist' : ' eigene Datensätze sind') + ' noch nicht gesichert. iOS kann lokale Daten löschen, wenn die App länger nicht geöffnet wird.' }),
+    h('button', { type: 'button', class: 'knopf', onclick: exportieren }, 'Jetzt exportieren')));
+}
+
+/* =====================================================================
+ * 11  Ansicht Info
+ * ===================================================================== */
+function disclaimerKnoten() {
+  var d = S.meta.disclaimer;
+  if (!Array.isArray(d) || !d.length) {
+    return [h('p', { text: 'Platzhalter: Der Hinweistext von NoraX fehlt in diesem Build (data/LIESMICH.md, Abschnitt «Disclaimer»).' })];
+  }
+  var aus = [], ul = null;
+  d.forEach(function (b) {
+    if (b.typ === 'li') { if (!ul) { ul = h('ul'); aus.push(ul); } ul.appendChild(h('li', { text: b.text })); }
+    else { ul = null; aus.push(h('p', { text: b.text })); }
+  });
+  return aus;
+}
+function renderInfo() {
+  var ziel = $('info'); leeren(ziel);
+  var le = letzterExport();
+  var persist = h('dd', { text: 'wird geprüft ...' });
+  var belegt = h('dd', { text: '–' });
+  ziel.appendChild(h('div', null,
+    h('h2', { text: 'Meine Daten sichern' }),
+    h('p', { text: 'Eigene Einträge und Fotos liegen nur auf diesem Gerät. Ein Export ist das Sicherheitsnetz: iOS kann die Daten löschen, wenn die App längere Zeit nicht geöffnet wird. Am besten nach neuen Fotos exportieren und die Datei in «Dateien» ablegen.' }),
+    h('dl', { class: 'werte' },
+      h('dt', { text: 'Eigene Einträge' }), h('dd', { text: String(S.eigene.length) }),
+      h('dt', { text: 'Fotos' }), h('dd', { text: String(S.fotos.length) }),
+      h('dt', { text: 'Letzter Export' }), h('dd', { text: le ? datumText(le) : 'noch nie' }),
+      h('dt', { text: 'Dauerhafter Speicher' }), persist,
+      h('dt', { text: 'Belegt' }), belegt),
+    h('div', { id: 'info-erinnerung' }),
+    h('div', { class: 'knopfreihe' },
+      h('button', { type: 'button', class: 'knopf primaer', onclick: exportieren }, 'Exportieren'),
+      h('label', { class: 'knopf', for: 'import-datei' }, 'Importieren')),
+    h('p', { class: 'klein', text: 'Import führt zusammen und löscht nichts: Fehlendes wird ergänzt, bei gleichen Datensätzen gilt der neuere Stand.' }),
+
+    h('h2', { text: 'So liest du die Ampel' }),
+    h('ul', { class: 'legende' }, STUFEN_REIHE.map(function (k) { return h('li', null, ampel(STUFEN[k].wert, 'klein')); })),
+    h('p', { class: 'klein', text: 'Jede Stufe hat ein eigenes Symbol und einen Text, die Farbe ist nur Zusatz. Die Ampel zeigt die Stufe aus der Liste. Eigene Einträge sind gestrichelt als «eigener Eintrag» markiert.' }),
+
+    h('h2', { text: 'Hinweis' }),
+    disclaimerKnoten(),
+    S.meta.notfall ? h('p', { class: 'notfall', text: S.meta.notfall }) : null,
+
+    h('h2', { text: 'Datenschutz' }),
+    h('p', { text: 'Die App arbeitet vollständig offline. Sie sendet nichts ins Internet, hat kein Konto, keine Cloud und kein Tracking. Fotos werden auf dem Gerät verkleinert und nur hier gespeichert.' }),
+
+    h('h2', { text: 'Version' }),
+    h('dl', { class: 'werte' },
+      h('dt', { text: 'App' }), h('dd', { text: S.meta.appVersion || '?' }),
+      h('dt', { text: 'Liste' }), h('dd', { text: S.liste.length + ' Lebensmittel' + (S.meta.quelle === 'stub' ? ' (Testdaten)' : '') }),
+      h('dt', { text: 'Stand Liste' }), h('dd', { text: S.meta.datenStand || '–' }),
+      h('dt', { text: 'Gebaut' }), h('dd', { text: S.meta.buildDatum || '–' }))
+  ));
+  renderErinnerung($('info-erinnerung'));
+  if (navigator.storage && navigator.storage.persisted) {
+    navigator.storage.persisted().then(function (p) {
+      persist.textContent = p ? 'ja, gewährt' : 'nicht gewährt (Export besonders wichtig)';
+    }).catch(function () { persist.textContent = 'unbekannt'; });
+  } else persist.textContent = 'nicht verfügbar';
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(function (e) {
+      if (e && e.usage != null) belegt.textContent = (e.usage / 1048576).toFixed(1) + ' MB';
+    }).catch(function () {});
+  }
+}
+
+/* =====================================================================
+ * 12  Navigation und Start
+ * ===================================================================== */
+var AKTIV = 'suche';
+function zeigeAnsicht(name) {
+  AKTIV = name;
+  ['suche', 'liste', 'fotos', 'info'].forEach(function (n) { $('v-' + n).hidden = n !== name; });
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (b) {
+    if (b.getAttribute('data-ansicht') === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  if (name === 'liste') kopfHoeheSetzen();
+  if (name === 'info') renderInfo();
+  window.scrollTo(0, 0);
+}
+function allesNeuZeichnen() {
+  renderSuche(); renderListe(); renderFotos();
+  if (AKTIV === 'info') renderInfo();
+}
+function start() {
+  try { ladeEingebettet(); }
+  catch (e) {
+    document.body.insertBefore(h('div', { class: 'fehler', role: 'alert', text: 'Die Lebensmittelliste fehlt oder ist beschädigt (' + e.message + '). Diese Datei muss mit «python3 build.py» gebaut werden.' }), document.body.firstChild);
+    return;
+  }
+  if (S.meta.quelle === 'stub') $('testbanner').hidden = false;
+  baueIndex();
+  $('suche').addEventListener('input', renderSuche);
+  $('suche-leeren').addEventListener('click', function () { $('suche').value = ''; renderSuche(); $('suche').focus(); });
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (b) {
+    b.addEventListener('click', function () { zeigeAnsicht(b.getAttribute('data-ansicht')); });
+  });
+  $('foto-kamera').addEventListener('change', fotoGewaehlt);
+  $('foto-wahl').addEventListener('change', fotoGewaehlt);
+  $('import-datei').addEventListener('change', importDateiGewaehlt);
+  $('sheet-zu').addEventListener('click', schliesseSheet);
+  $('overlay').addEventListener('click', function (e) { if (e.target === $('overlay')) schliesseSheet(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('overlay').hidden) schliesseSheet(); });
+  window.addEventListener('resize', kopfHoeheSetzen);
+  renderSuche(); renderListe(); renderFotos();
+  ladeEigene().then(function () { baueIndex(); allesNeuZeichnen(); document.documentElement.setAttribute('data-bereit', '1'); })
+    .catch(function (e) {
+      document.documentElement.setAttribute('data-bereit', 'fehler');
+      toast('Lokale Datenbank nicht verfügbar: ' + e.message);
+    });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    var hatteController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('./service-worker.js').catch(function () {});
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hatteController) toast('Neue Version geladen.', 'Neu starten', function () { location.reload(); });
+      hatteController = true;
+    });
+  }
+}
+start();
+})();
+</script>
+</body>
+</html>
